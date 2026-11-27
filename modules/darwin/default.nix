@@ -35,6 +35,7 @@
     options = "--delete-older-than 60d";
   };
   nix.settings.experimental-features = "nix-command flakes";
+  environment.pathsToLink = ["/share/skills"];
   environment.shells = [pkgs.fish];
   programs.fish.enable = true;
   users.users.kamal.home = "/Users/kamal";
