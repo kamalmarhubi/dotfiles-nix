@@ -88,13 +88,13 @@ in {
 
     # Run as system daemon to access HID devices (requires root permissions)
     launchd.daemons.kanata = {
+      # command waits for /nix/store before starting kanata.
+      command = lib.escapeShellArgs [
+        "/Library/Application Support/org.nixos.kanata/kanata"
+        "--cfg"
+        "${cfg.configFile}"
+      ];
       serviceConfig = {
-        Program = "/Library/Application Support/org.nixos.kanata/kanata";
-        ProgramArguments = [
-          "/Library/Application Support/org.nixos.kanata/kanata"
-          "--cfg"
-          "${cfg.configFile}"
-        ];
         Label = "org.nixos.kanata";
         ProcessType = "Interactive";
         KeepAlive = cfg.keepAlive;
