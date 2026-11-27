@@ -1,18 +1,21 @@
 # Custom packages overlay module
-{lib}: {
-  nixpkgs.overlays = [
-    (
-      final: prev: let
-        # List of package directories to include
-        packageNames = [
-          "jj-hunk"
-        ];
+{
+  config,
+  lib,
+  ...
+}: {
+  options.mine.packages = lib.mkOption {
+    type = lib.types.attrsOf lib.types.path;
+    default = {};
+    description = "Package paths to call with callPackage and expose under pkgs.mine.";
+  };
 
-        # Generate packages from the list
-        packages = lib.genAttrs packageNames (name: final.callPackage ./${name} {});
-      in {
-        mine = packages;
-      }
-    )
-  ];
+  config = {
+    mine.packages.jj-hunk = ./jj-hunk;
+    nixpkgs.overlays = [
+      (final: prev: {
+        mine = lib.mapAttrs (_: path: final.callPackage path {}) config.mine.packages;
+      })
+    ];
+  };
 }

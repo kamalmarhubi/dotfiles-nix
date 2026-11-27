@@ -118,7 +118,7 @@
       ];
       nix.package = pkgs.lixPackageSets.stable.lix;
     };
-    myPackagesOverlayModule = import ./pkgs {lib = nixpkgs.lib;};
+    myPackagesOverlayModule = ./pkgs;
 
     # Common overlays used by both darwin and standalone home-manager configs
     commonOverlayModules = [
