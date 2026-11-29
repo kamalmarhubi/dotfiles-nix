@@ -2,6 +2,11 @@
   description = "Kamal pretends to use nix?";
 
   inputs = {
+    # TODO(26.11): Use nixpkgs-26.11, dropping the -darwin suffix.
+    # Separate darwin-tested checks were removed: "We are now using the same
+    # channel blockers for stable and unstable".
+    # https://github.com/NixOS/nixpkgs/commit/eeff447d8eab1bf4668ae5b50db21210158bd8cd
+    # New channel name: https://github.com/NixOS/infra/pull/1316/files
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-26.05-darwin";
     unstable.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     master.url = "github:nixos/nixpkgs/master";
@@ -30,10 +35,13 @@
       inputs.nixpkgs.follows = "unstable";
     };
     home-manager = {
+      # TODO(26.11): Upgrade when release-26.11 is available.
+      # https://github.com/nix-community/home-manager/issues/10232
       url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-darwin = {
+      # TODO(26.11): Upgrade when nix-darwin-26.11 is available.
       url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
