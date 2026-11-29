@@ -4,7 +4,7 @@
     aporetic
     (iosevka-bin.override {variant = "SGr-IosevkaFixed";})
     (iosevka-bin.override {variant = "SGr-IosevkaFixedSlab";})
-    # TODO: Go to unstable once codicons 0.0.46 lands with gemini and kimi icons.
-    master.nerd-fonts.symbols-only # from master for claude / openai icons
+    # TODO: Update once Nerd Fonts includes codicons 0.0.46 for Gemini and Kimi icons.
+    unstable.nerd-fonts.symbols-only
   ];
 }
