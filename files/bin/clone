@@ -2,6 +2,7 @@
 """Clone a repository with jj under the repos_root configured in clone.toml."""
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -94,10 +95,12 @@ def main() -> int:
                 raise FileExistsError(f"destination already exists: {destination}")
             destination.parent.mkdir(parents=True, exist_ok=True)
             checkout.rename(destination)
-        # Optional result channel for shell integration; leave normal stdio alone.
-        if result_fd := os.environ.get("CLONE_RESULT_FD"):
-            with os.fdopen(int(result_fd), "w") as result:
-                print(destination, file=result)
+        # Shell integration consumes the destination instead of displaying it.
+        result_fd = os.environ.get("CLONE_RESULT_FD")
+        with (
+            os.fdopen(int(result_fd), "w") if result_fd else nullcontext(sys.stdout)
+        ) as output:
+            print(destination, file=output)
     except subprocess.CalledProcessError as error:
         return error.returncode
     except (OSError, ValueError) as error:
