@@ -42,6 +42,8 @@ def repository(source: str) -> Repository:
     url = urlsplit(normalized)
     if url.scheme not in ("https", "ssh") or not url.hostname:
         raise ValueError("expected an HTTPS/SSH URL or SCP-style SSH remote")
+    if url.port is not None:
+        raise ValueError("explicit ports are not supported")
     if url.scheme == "https" and url.hostname == "github.com":
         url = normalize_github_url(url)
         remote = url.geturl()
