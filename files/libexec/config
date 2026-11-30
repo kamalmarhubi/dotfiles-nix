@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Sourced by the generated launcher, which supplies manager, manager_cmd,
 # flake, and the extra_args array, plus strict Bash options and runtime PATH.
+# New launchers also supply local_input_args and an optional lock_checker array.
 
 usage() {
   echo 'Usage: config {build|switch} [options...]'
@@ -39,6 +40,16 @@ case "${1-}" in
     ;;
 esac
 
+# Older installed launchers may source this newer live implementation.
+if ! declare -p local_input_args &>/dev/null; then
+  local_input_args=()
+fi
+if declare -p lock_checker &>/dev/null && [[ ${#lock_checker[@]} -gt 0 ]]; then
+  if ! "${lock_checker[@]}" "${flake%%#*}/flake.lock"; then
+    printf 'config: lockfile comparison unavailable; continuing.\n' >&2
+  fi
+fi
+
 if [[ "$action" == build ]]; then
   original_dir=$PWD
   cd -- "${flake%%#*}" || exit
@@ -48,6 +59,7 @@ cmd=(
   "$manager_cmd"
   "$action"
   --flake "$flake"
+  "${local_input_args[@]}"
   "${extra_args[@]}"
   --no-write-lock-file
 )
