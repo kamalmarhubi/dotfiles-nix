@@ -10,6 +10,16 @@
       type = lib.types.str;
       description = "Absolute local checkout path followed by #configuration-name.";
     };
+    localGitInputs = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.addCheck lib.types.str (lib.hasPrefix "/"));
+      default = {};
+      description = ''
+        Top-level flake inputs overridden with absolute local Git checkout paths.
+        Each adds --override-input NAME git+file://PATH. Before build, switch, or
+        diff, compare dependency pins in the main and checkout lockfiles.
+        The comparison does not account for extraArgs or command-line arguments.
+      '';
+    };
     extraArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -17,7 +27,15 @@
     };
   };
 
-  package = cfg:
+  package = cfg: let
+    localInputArgs = lib.concatLists (lib.mapAttrsToList (name: path: [
+        "--override-input"
+        name
+        "git+file://${lib.concatMapStringsSep "/" lib.escapeURL (lib.splitString "/" path)}"
+      ])
+      cfg.localGitInputs);
+    manifest = pkgs.writeText "config-local-git-inputs.json" (builtins.toJSON cfg.localGitInputs);
+  in
     pkgs.writeShellApplication {
       name = "config";
       runtimeInputs = [pkgs.coreutils];
@@ -27,6 +45,11 @@
         manager_cmd=${lib.escapeShellArg managerCmd}
         flake=${lib.escapeShellArg cfg.flake}
         extra_args=(${lib.escapeShellArgs cfg.extraArgs})
+        local_input_args=(${lib.escapeShellArgs localInputArgs})
+        lock_checker=()
+        ${lib.optionalString (cfg.localGitInputs != {}) ''
+          lock_checker=(${lib.escapeShellArgs ["${pkgs.python3}/bin/python3" "${dotfilesNixDir}/files/libexec/config-check-locks.py" manifest]})
+        ''}
         implementation=${lib.escapeShellArg "${dotfilesNixDir}/files/libexec/config"}
 
         if [[ ! -r "$implementation" ]]; then
