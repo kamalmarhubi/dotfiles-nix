@@ -5,7 +5,7 @@
   ...
 }: let
   emacs =
-    if pkgs.stdenv.isDarwin
+    if pkgs.stdenv.hostPlatform.isDarwin
     then pkgs.emacs-macport
     else pkgs.emacs;
 in {

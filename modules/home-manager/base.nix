@@ -26,8 +26,7 @@
     '')
     mtr
     nushell
-    # TODO(26.11): Go back to stable pipx after upgrading nixpkgs.
-    unstable.pipx
+    pipx
     poetry
     pstree
     pv
