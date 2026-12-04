@@ -39,12 +39,12 @@
   xdg.configFile."git/ignore".source = config.lib.file.mkOutOfStoreSymlink "${dotfilesNixDir}/files/git/ignore";
   xdg.configFile."hunk/config.toml".source = config.lib.file.mkOutOfStoreSymlink "${dotfilesNixDir}/files/hunk/config.toml";
   xdg.configFile."git/config.mine".source = config.lib.file.mkOutOfStoreSymlink "${dotfilesNixDir}/files/git/config.mine";
-  xdg.dataFile."gh/extensions/gh-stack".source = "${pkgs.unstable.gh-stack}/bin";
+  xdg.dataFile."gh/extensions/gh-stack".source = "${pkgs.gh-stack}/bin";
   xdg.configFile."git/config.system".text = let
     credentialHelper =
-      if pkgs.stdenv.isLinux
+      if pkgs.stdenv.hostPlatform.isLinux
       then "libsecret"
-      else if pkgs.stdenv.isDarwin
+      else if pkgs.stdenv.hostPlatform.isDarwin
       then "osxkeychain"
       else "";
   in ''

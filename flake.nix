@@ -2,12 +2,7 @@
   description = "Kamal pretends to use nix?";
 
   inputs = {
-    # TODO(26.11): Use nixpkgs-26.11, dropping the -darwin suffix.
-    # Separate darwin-tested checks were removed: "We are now using the same
-    # channel blockers for stable and unstable".
-    # https://github.com/NixOS/nixpkgs/commit/eeff447d8eab1bf4668ae5b50db21210158bd8cd
-    # New channel name: https://github.com/NixOS/infra/pull/1316/files
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-26.05-darwin";
+    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-26.11";
     unstable.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     master.url = "github:nixos/nixpkgs/master";
     llm-agents = {
@@ -35,14 +30,11 @@
       inputs.nixpkgs.follows = "unstable";
     };
     home-manager = {
-      # TODO(26.11): Upgrade when release-26.11 is available.
-      # https://github.com/nix-community/home-manager/issues/10232
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-darwin = {
-      # TODO(26.11): Upgrade when nix-darwin-26.11 is available.
-      url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+      url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Hack because I just need neovim to work.
@@ -86,28 +78,6 @@
         };
       }
     );
-    # Helper to make it easy to replace specific packges from a different
-    # nixpkgs; useful for catching unmerged PRs or other branches. The
-    # packageInputMap argument is an attrSet like
-    #     with inputs; { some-package-name = some-input-name; }
-    # which would result in using some-package-name from the referenced input.
-    mkPackageReplacementOverlayModule = packageInputMap:
-      mkOverlayModule (
-        final: prev:
-          builtins.foldl'
-          (
-            acc: packageName: let
-              nixpkgsInput = packageInputMap.${packageName};
-              pkgs = import nixpkgsInput {
-                system = prev.stdenv.hostPlatform.system;
-                config = prev.config;
-              };
-            in
-              acc // {${packageName} = pkgs.${packageName};}
-          )
-          {}
-          (builtins.attrNames packageInputMap)
-      );
     # A module to use lix instead of CppNix. Adapated from
     #   https://lix.systems/add-to-config/#advanced-change
     # This should not be included in standalone home-manager configs.
@@ -135,13 +105,6 @@
       myPackagesOverlayModule
       (mkOverlayModule brew-nix.overlays.default)
       (mkOverlayModule fenix.overlays.default)
-      # Required by herdr, but missing in 26.05.
-      # TODO(26.11): Remove this overlay.
-      (mkPackageReplacementOverlayModule {
-        installAgentSkills = unstable;
-        # Need an aarch64 build of terminal-notifier to run on macOS 27.
-        terminal-notifier = unstable;
-      })
       # For more up-to-date claude-code{-acp} &c than from nixpkgs.
       # Overlays for llm-agents stuff.
       {
@@ -161,7 +124,6 @@
     systems = [
       "aarch64-darwin"
       "aarch64-linux"
-      "x86_64-darwin"
       "x86_64-linux"
     ];
     eachSystem = nixpkgs.lib.genAttrs systems;

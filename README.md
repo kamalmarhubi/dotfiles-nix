@@ -18,7 +18,7 @@ For either method below, first [install nix].
 
 To bootstrap a nix-darwin & home-manager setup, run:
 
-    nix run github:nix-darwin/nix-darwin/nix-darwin-26.05 -- \
+    nix run github:nix-darwin/nix-darwin/nix-darwin-26.11 -- \
       switch --impure --flake github:kamalmarhubi/dotfiles-nix#bootstrap
 
 optionally with `--dry-run` or `--verbose` as well.
@@ -36,7 +36,7 @@ works.
 
 To bootstrap a standalone home-manager setup, run:
 
-    nix run github:nix-community/home-manager/release-26.05 -- \
+    nix run github:nix-community/home-manager/release-26.11 -- \
       switch --impure --flake github:kamalmarhubi/dotfiles-nix#bootstrap
 
 optionally with `--dry-run` or `--verbose` as well.
