@@ -12,7 +12,7 @@
     ./karabiner-driverkit-virtualhiddevice
     ./kanata
   ];
-  system.stateVersion = 5;
+  system.stateVersion = 7;
   system.primaryUser = "kamal";
 
   # Use our new kanata + karabiner-driverkit setup
