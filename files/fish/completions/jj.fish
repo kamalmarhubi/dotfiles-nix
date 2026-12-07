@@ -125,7 +125,7 @@ function __fish_jj_grove_using_workspace_command
 end
 
 function __fish_jj_grove_using_mutating_command
-    __fish_jj_grove_using_command new use sprout rm graft sync restack push
+    __fish_jj_grove_using_command new use sprout rm graft restack push
     or __fish_jj_grove_using_workspace_command add
 end
 
@@ -234,8 +234,6 @@ complete -c jj -n '__fish_jj_grove_needs_subcommand' -f -a rm \
     -d 'Remove a grove'
 complete -c jj -n '__fish_jj_grove_needs_subcommand' -f -a graft \
     -d 'Graduate work onto trunk'
-complete -c jj -n '__fish_jj_grove_needs_subcommand' -f -a sync \
-    -d 'Rebase grove attachments onto trunk'
 complete -c jj -n '__fish_jj_grove_needs_subcommand' -f -a restack \
     -d 'Rebase grove bookmarks onto trunk'
 complete -c jj -n '__fish_jj_grove_needs_subcommand' -f -a push \
@@ -262,11 +260,6 @@ complete -c jj -n '__fish_jj_grove_using_command rm' -l force \
 
 complete -c jj -n '__fish_jj_grove_using_command graft restack' -l push \
     -d 'Also push the bookmarks'
-
-complete -c jj -n '__fish_jj_grove_using_command sync' -l no-fetch \
-    -d 'Skip the git fetch'
-complete -c jj -n '__fish_jj_grove_using_command sync' -l keep-merged \
-    -d "Don't prune merged bookmarks"
 
 complete -c jj -n '__fish_jj_grove_revs_expected' -f \
     -a '(__fish_jj_grove_complete_revs)'

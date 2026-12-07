@@ -50,7 +50,7 @@ fixup = ["util", "exec", "--", "jj-fixup"]
 # A "grove" is a cluster of related work marked by an empty orphan commit. It's
 # the unit the default log is organised around, and lives entirely under
 # `kamal/<slug>/`: marked by `kamal/<slug>/__marker__`, with active work
-# connected through empty attachment commits and published commits bookmarked
+# connected by marker parents on stack roots and published commits bookmarked
 # `kamal/<slug>/<date>-<change_id>` by `git_push_bookmark`.
 
 # Workspaces specify a grove by overriding `grove_marker()` (the marker
@@ -63,6 +63,8 @@ fixup = ["util", "exec", "--", "jj-fixup"]
 'grove_prefix()' = '"kamal/"'
 # TODO(jj-vcs/jj#5895): Replace inlined grove_prefix().
 'grove_markers()' = '''bookmarks(regex:"^kamal/[^/]+/__marker__$")'''
+# Markers are permanent membership anchors, not movable stack bases.
+'immutable_heads()' = 'builtin_immutable_heads() | grove_markers()'
 
 # `grove_bookmarks(pat)`: bookmarks under glob `pat`, minus markers. If / when
 # jj#5895 gives a way to interpolate values into revsets, marker and pushed can
@@ -72,10 +74,6 @@ fixup = ["util", "exec", "--", "jj-fixup"]
 'grove_marker()' = '''none()'''
 'grove_bookmarks()' = '''none()'''
 'grove_bookmarks(pat)' = '''bookmarks(glob:pat) ~ grove_markers()'''
-# Direct marker children are reserved for empty attachment commits. Each
-# attachment also has the actual work parent(s), usually trunk().
-'grove_attachments()' = '''children(grove_marker()) & empty() & merges()'''
-
 # `grove(r)`: live mutable stacks descending from marker `r`, plus
 # pushed-but-unmerged commits. `~ ::trunk()` drops merged commits and keeps
 # `descendants()` off the rest of trunk.
