@@ -2,10 +2,10 @@
 """jj-grove: manage groves and their workspaces.
 
 A "grove" is a long-lived line of work marked by an empty orphan commit
-bookmarked `kamal/<slug>/__marker__`. Grove work descends from that marker
-through empty attachment commits, with one or more jj workspaces bound to it via
+bookmarked `kamal/<slug>/__marker__`. Grove stack roots have the marker as an
+additional parent, with one or more jj workspaces bound to it via
 per-workspace config (`grove_marker()` / `grove_bookmarks()`). The revset
-machinery (grove_marker/grove_markers/grove_bookmarks/grove/grove_attachments/
+machinery (grove_marker/grove_markers/grove_bookmarks/grove/
 is_grove_marker) lives in jj's config.toml; this script is the front door for
 creating and managing groves.
 
@@ -19,7 +19,6 @@ Subcommands:
   list                               list groves and their workspaces
   rm <slug> [--force]                remove a grove and its workspaces
   graft <revset> [--push]            graduate a rooted prefix onto trunk as bookmarks to push
-  sync [--no-fetch] [--keep-merged]  rebase grove attachments onto trunk; prune merged bookmarks
   restack [revset] [--push]          rebase grove bookmarks onto trunk (default: all)
   push                               push the grove's bookmarks to the remote
 
@@ -47,7 +46,6 @@ GROVE_BOOKMARKS_ALIAS = 'revset-aliases."grove_bookmarks()"'
 GROVE_MARKER_REVSET = "grove_marker()"
 GROVE_MARKERS_REVSET = "grove_markers()"
 GROVE_BOOKMARKS_REVSET = "grove_bookmarks()"
-GROVE_ATTACHMENTS_REVSET = "grove_attachments()"
 MARKER_NAME = "jj-grove"
 MARKER_EMAIL = "jj-grove@example.invalid"
 MARKER_DATE = "1970-01-01T00:00:00 +0000"
@@ -586,35 +584,8 @@ def single_id(
     return jj.resolve_one(revset, what=what, cwd=cwd)
 
 
-def attachments_revset(marker: str = GROVE_MARKER_REVSET) -> str:
-    return f"(children({marker}) & empty() & merges())"
-
-
 def grove_content_revset(marker: str = GROVE_MARKER_REVSET) -> str:
-    return (
-        f"((descendants({marker}) ~ {marker}) "
-        f"~ {attachments_revset(marker)})"
-    )
-
-
-def direct_marker_work_revset(marker: str = GROVE_MARKER_REVSET) -> str:
-    return f"(children({marker}) ~ {attachments_revset(marker)})"
-
-
-def create_attachment(
-    parent_revset: str,
-    marker: str,
-    *,
-    cwd: str | None = None,
-    why: str,
-    jj: JjContext,
-) -> str:
-    jj.mutate("new", f"({parent_revset}) | {marker}", cwd=cwd, why=why)
-    return (
-        "<attachment>"
-        if DRY
-        else jj.resolve_one("@", what="new attachment", cwd=cwd)
-    )
+    return f"(descendants({marker}) ~ {marker})"
 
 
 def create_grove_work(
@@ -644,14 +615,10 @@ def create_grove_work(
         jj.mutate("new", parent_revset, *new_args, cwd=cwd, why="new grove work")
         return
 
-    attachment = create_attachment(
-        parent_revset,
-        marker,
-        cwd=cwd,
-        why="create grove attachment",
-        jj=jj,
+    jj.mutate(
+        "new", f"({parent_revset}) | {marker}", *new_args,
+        cwd=cwd, why="new grove root",
     )
-    jj.mutate("new", attachment, *new_args, cwd=cwd, why="new work above attachment")
 
 
 def split_sprout_args(argv: list[str]) -> tuple[list[str], list[str]]:
@@ -696,10 +663,9 @@ def cmd_new(args) -> None:
         dest,
         "--name",
         name,
-        why="new workspace attachment on trunk + marker",
+        why="new workspace work on trunk + marker",
     )
     bind(slug, cwd=dest)
-    AMBIENT_JJ.mutate("new", "@", cwd=dest, why="new work above attachment")
     info(f"created grove '{slug}'; workspace at {dest}")
     if not DRY:
         print(dest)
@@ -727,10 +693,9 @@ def cmd_workspace_add(args) -> None:
         dest,
         "--name",
         wsname,
-        why="new workspace attachment on trunk + marker",
+        why="new workspace work on trunk + marker",
     )
     bind(slug, cwd=dest)
-    AMBIENT_JJ.mutate("new", "@", cwd=dest, why="new work above attachment")
     info(f"added workspace '{wsname}' on grove '{slug}'")
     if not DRY:
         print(dest)
@@ -764,33 +729,16 @@ def cmd_use(args) -> None:
     if not at_on_marker(slug):
         current_at = single_id("@", "working copy")
         roots = _ids("roots(::@ & mutable())")
-        restore_at = current_at
         for root in roots:
-            if (
-                root == current_at
-                and revset_exists(f'{root} & empty() & description("")')
-            ):
-                create_grove_work(
-                    [f"parents({root})"], marker, [], jj=AMBIENT_JJ
-                )
-                restore_at = ""
-                continue
-            attachment = create_attachment(
-                f"parents({root})",
-                marker,
-                why=f"create attachment for {root}",
-                jj=AMBIENT_JJ,
-            )
             AMBIENT_JJ.mutate(
                 "rebase",
                 "-s",
                 root,
                 "--onto",
-                attachment,
+                f"parents({root}) | {marker}",
                 why=f"attach grove root {root}",
             )
-        if restore_at:
-            AMBIENT_JJ.mutate("edit", restore_at, why="restore working copy")
+        AMBIENT_JJ.mutate("edit", current_at, why="restore working copy")
     bind(slug)
     info(f"bound current workspace to grove '{slug}'")
 
@@ -937,33 +885,7 @@ def graft_prefix_revset(selection_heads: str) -> str:
 
 
 def graft_survivors_revset(prefix: str) -> str:
-    return f"((children(heads({prefix})) & {grove_content_revset()}) ~ ({prefix}))"
-
-
-def nearest_attachment(rev: str, *, jj: JjContext = AMBIENT_JJ) -> str:
-    attachments = jj.revset_ids(
-        f"heads(::{rev} & {GROVE_ATTACHMENTS_REVSET})"
-    )
-    if len(attachments) != 1:
-        die(
-            f"expected exactly one grove attachment below {rev}; "
-            f"got {len(attachments)}"
-        )
-    return attachments[0]
-
-
-def abandon_attachment_if_unused(
-    attachment: str, *, jj: JjContext = AMBIENT_JJ
-) -> None:
-    if DRY:
-        plan(f"jj abandon {attachment}   # drop attachment if unused")
-        return
-    if not jj.revset_exists(f"children({attachment})"):
-        jj.mutate("abandon", attachment, why="drop unused attachment")
-
-
-def merged_grove_bookmarks_revset() -> str:
-    return f"{GROVE_BOOKMARKS_REVSET} & ::trunk()"
+    return f"((children({prefix}) & {grove_content_revset()}) ~ ({prefix}))"
 
 
 def cmd_graft(args) -> None:
@@ -981,12 +903,6 @@ def cmd_graft(args) -> None:
             die(
                 "grove marker is not empty (NONEMPTY-MARKER); markers must stay empty."
             )
-        malformed = tx.revset_ids(direct_marker_work_revset())
-        if malformed:
-            die(
-                "direct marker child is not a grove attachment; migrate it first: "
-                f"{', '.join(malformed)}"
-            )
         stray = tx.revset_ids(f"(({revset}) & mutable()) ~ grove()")
         if stray:
             die(f"revset reaches outside the grove: {', '.join(stray)}")
@@ -997,8 +913,7 @@ def cmd_graft(args) -> None:
             die(
                 f"range has WIP/conflicted commits; finish them first: {', '.join(bad)}"
             )
-        roots = tx.revset_ids(f"roots({newwork})")
-        root_attachments = {r: nearest_attachment(r, jj=tx) for r in roots}
+        roots = tx.revset_ids(f"({newwork}) & children({GROVE_MARKER_REVSET})")
         survivor_ids = tx.revset_ids(survivors)
         rows = tx.query(
             "log",
@@ -1014,37 +929,31 @@ def cmd_graft(args) -> None:
         current_at = tx.resolve_one("@", what="working copy")
         info(f"grafting '{revset}' onto trunk")
 
-        # Publish the grove prefix by stripping the empty attachment below each
-        # content root; the attachment itself must not enter public history.
-        for r, attachment in root_attachments.items():
+        # Remove every direct marker edge in the published prefix, including
+        # redundant marker parents on commits above another grove root.
+        for r in roots:
             tx.mutate(
                 "rebase",
                 "-s",
                 r,
                 "--onto",
-                f"parents({attachment}) ~ {GROVE_MARKER_REVSET}",
-                why=f"drop attachment below {r}",
+                f"parents({r}) ~ {GROVE_MARKER_REVSET}",
+                why=f"detach published work {r}",
             )
-        # Surviving grove children moved along with the published prefix; add a
-        # fresh attachment below each survivor so the survivor itself stays a
-        # normal content commit.
+        # Preserve private branches leaving any point in the published prefix.
         for c in survivor_ids:
-            attachment = create_attachment(
-                f"parents({c})",
-                GROVE_MARKER_REVSET,
-                why=f"create attachment for survivor {c}",
-                jj=tx,
-            )
+            if not DRY and tx.revset_exists(
+                f"{c} & descendants({GROVE_MARKER_REVSET})"
+            ):
+                continue
             tx.mutate(
                 "rebase",
                 "-s",
                 c,
                 "--onto",
-                attachment,
+                f"parents({c}) | {GROVE_MARKER_REVSET}",
                 why=f"keep {c} stack in grove",
             )
-        for attachment in sorted(set(root_attachments.values())):
-            abandon_attachment_if_unused(attachment, jj=tx)
         # bookmark each grafted commit
         for line in rows.splitlines():
             if "\t" not in line:
@@ -1068,69 +977,6 @@ def cmd_graft(args) -> None:
     if not DRY:
         for name in names:
             print(name)
-
-
-# --------------------------------------------------------------------------- #
-# sync
-# --------------------------------------------------------------------------- #
-
-
-def cmd_sync(args) -> None:
-    slug = bound_slug()
-
-    if not args.no_fetch:
-        if DRY:
-            plan("jj git fetch")
-        else:
-            info("fetching...")
-            r = subprocess.run(["jj", "git", "fetch"], text=True, stderr=subprocess.PIPE)
-            if r.returncode != 0:
-                die(f"fetch failed:\n{r.stderr.strip()}\n"
-                    f"       use --no-fetch to advance onto the local trunk.")
-
-    info(f"syncing grove '{slug}' onto trunk")
-    merged: list[str] = []
-    with JjTransaction() as tx:
-        # Evaluate guards and the mutation plan against the transaction's base.
-        marker_descended_bookmarks = tx.revset_ids(
-            f"{GROVE_BOOKMARKS_REVSET} & descendants({GROVE_MARKER_REVSET})"
-        )
-        if marker_descended_bookmarks:
-            die(
-                "grove bookmark(s) still descend from the grove marker: "
-                f"{', '.join(marker_descended_bookmarks)}"
-            )
-        malformed = tx.revset_ids(direct_marker_work_revset())
-        if malformed:
-            die(
-                "direct marker child is not a grove attachment; migrate it first: "
-                f"{', '.join(malformed)}"
-            )
-        roots = tx.revset_ids(f"{GROVE_ATTACHMENTS_REVSET} & mutable()")
-        # Move each attachment to current trunk while preserving the marker and
-        # any other non-trunk side parents.
-        for r in roots:
-            tx.mutate(
-                "rebase",
-                "-s",
-                r,
-                "--onto",
-                f"trunk() | (parents({r}) ~ ::trunk())",
-                "--simplify-parents",
-                why=f"sync attachment {r}",
-            )
-        # prune merged grove bookmarks; `delete` removes their remote branches on
-        # the next push (--keep-merged skips)
-        if not args.keep_merged:
-            merged = tx.query(
-                "bookmark", "list", "-r", merged_grove_bookmarks_revset(),
-                "-T", 'if(!remote && present && !conflict, name ++ "\n")'
-            ).splitlines()
-            if merged:
-                tx.mutate("bookmark", "delete", *merged, why="prune merged")
-
-    info(f"synced onto trunk{f'; pruned {len(merged)} merged bookmark(s) '
-         f'(remote branches deleted on next push)' if merged else ''}")
 
 
 # --------------------------------------------------------------------------- #
@@ -1179,8 +1025,8 @@ def cmd_push(args) -> None:
         "bookmark", "list", glob,
         "-T", 'if(!remote && present, name ++ "\n")'
     ).splitlines()
-    # merged-bookmark deletions: locally deleted, still on the push remote
-    # (sync deletes them locally; this flushes the removal to the remote).
+    # Bookmark deletions: locally deleted, still on the push remote.
+    # Flush the removal to the remote.
     # --remote scopes to the push remote (and excludes any colocated `git`
     # remote); `tracked` drops the local-only entry --remote also surfaces.
     gone = AMBIENT_JJ.query(
@@ -1334,13 +1180,6 @@ def main() -> None:
     sp.add_argument("--push", action="store_true", help="also push the bookmarks to the remote")
     sp.add_argument("revset", help="commits to bookmark; the prefix below them is grafted")
     sp.set_defaults(fn=cmd_graft)
-
-    sp = sub.add_parser("sync", parents=[common], help="rebase grove attachments onto trunk; prune merged bookmarks")
-    sp.add_argument("--no-fetch", action="store_true",
-                    help="skip the git fetch; advance onto the local trunk")
-    sp.add_argument("--keep-merged", action="store_true",
-                    help="don't prune merged bookmarks (default deletes them; remote branch removed on next push)")
-    sp.set_defaults(fn=cmd_sync)
 
     sp = sub.add_parser("restack", parents=[common], help="rebase grove bookmarks onto trunk")
     sp.add_argument("--push", action="store_true", help="also push the rebased bookmarks")

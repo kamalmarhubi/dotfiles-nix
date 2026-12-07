@@ -237,6 +237,13 @@ def test_new_bare_creates_empty_marker_bookmark(grove_repo: GroveRepo) -> None:
         )
         == "jj-grove marker: alpha"
     )
+    op_before = grove_repo.op_id()
+    result = grove_repo.jj(
+        "rebase", "-s", "kamal/alpha/__marker__", "--onto", "trunk()", check=False
+    )
+    assert result.returncode != 0
+    assert "immutable" in result.stderr
+    assert grove_repo.op_id() == op_before
 
 
 def test_new_bare_creates_marker_in_non_colocated_git_repo(tmp_path: Path) -> None:
@@ -313,28 +320,19 @@ def test_new_bare_refuses_mismatched_raw_marker_ref(tmp_path: Path) -> None:
     assert not grove_repo.revset_exists("present(kamal/alpha/__marker__)")
 
 
-def assert_work_above_attachment(
+def assert_marker_parent(
     grove_repo: GroveRepo,
     work_revset: str,
     *,
     cwd: Cwd = None,
     parent_revset: str = "trunk()",
-) -> str:
-    attachments = grove_repo.change_ids(
-        f"parents({work_revset}) & grove_attachments()", cwd=cwd
-    )
-    assert len(attachments) == 1
-    attachment = attachments[0]
+) -> None:
     assert grove_repo.revset_exists(
-        f"parents({attachment}) & {parent_revset}", cwd=cwd
+        f"parents({work_revset}) & {parent_revset}", cwd=cwd
     )
     assert grove_repo.revset_exists(
-        f"parents({attachment}) & grove_marker()", cwd=cwd
-    )
-    assert not grove_repo.revset_exists(
         f"parents({work_revset}) & grove_marker()", cwd=cwd
     )
-    return attachment
 
 
 def test_new_creates_bound_workspace_on_marker(grove_repo: GroveRepo) -> None:
@@ -349,14 +347,12 @@ def test_new_creates_bound_workspace_on_marker(grove_repo: GroveRepo) -> None:
         grove_repo.config_value('revset-aliases."grove_bookmarks()"', cwd=workspace)
         == 'grove_bookmarks("kamal/alpha/*")'
     )
-    assert grove_repo.revset_exists("@ & descendants(kamal/alpha/__marker__)", cwd=workspace)
-    assert not grove_repo.revset_exists("@ & kamal/alpha/__marker__", cwd=workspace)
-    assert_work_above_attachment(grove_repo, "@", cwd=workspace)
+    assert_marker_parent(grove_repo, "@", cwd=workspace)
     assert (
         grove_repo.revset_count(
-            "children(grove_marker()) ~ grove_attachments()", cwd=workspace
+            "children(grove_marker())", cwd=workspace
         )
-        == 0
+        == 1
     )
 
 
@@ -377,9 +373,7 @@ def test_workspace_add_binds_second_workspace_to_existing_marker(
         grove_repo.config_value('revset-aliases."grove_bookmarks()"', cwd=workspace)
         == 'grove_bookmarks("kamal/alpha/*")'
     )
-    assert grove_repo.revset_exists("@ & descendants(kamal/alpha/__marker__)", cwd=workspace)
-    assert not grove_repo.revset_exists("@ & kamal/alpha/__marker__", cwd=workspace)
-    assert_work_above_attachment(grove_repo, "@", cwd=workspace)
+    assert_marker_parent(grove_repo, "@", cwd=workspace)
 
 
 def test_sprout_outside_grove_defaults_to_trunk(grove_repo: GroveRepo) -> None:
@@ -390,10 +384,10 @@ def test_sprout_outside_grove_defaults_to_trunk(grove_repo: GroveRepo) -> None:
         == "outside grove"
     )
     assert grove_repo.revset_exists("parents(@) & trunk()")
-    assert grove_repo.revset_count("grove_attachments()") == 0
+    assert grove_repo.revset_count("grove_markers()") == 0
 
 
-def test_sprout_creates_work_above_attachment(grove_repo: GroveRepo) -> None:
+def test_sprout_creates_work_with_marker_parent(grove_repo: GroveRepo) -> None:
     workspace = grove_repo.create_grove("alpha")
 
     grove_repo.jj("sprout", "--", "-m", "sprouted", cwd=workspace)
@@ -404,19 +398,18 @@ def test_sprout_creates_work_above_attachment(grove_repo: GroveRepo) -> None:
         )
         == "sprouted"
     )
-    assert grove_repo.revset_exists("@ & descendants(grove_marker())", cwd=workspace)
-    assert_work_above_attachment(grove_repo, "@", cwd=workspace)
+    assert_marker_parent(grove_repo, "@", cwd=workspace)
 
 
-def test_sprout_from_existing_grove_work_does_not_add_attachment(
+def test_sprout_from_existing_grove_work_does_not_add_marker_parent(
     grove_repo: GroveRepo,
 ) -> None:
     workspace = grove_repo.create_grove("alpha")
-    attachment_count = grove_repo.revset_count("grove_attachments()", cwd=workspace)
+    root_count = grove_repo.revset_count("children(grove_marker())", cwd=workspace)
 
     grove_repo.grove("sprout", "@", "--", "-m", "child", cwd=workspace)
 
-    assert grove_repo.revset_count("grove_attachments()", cwd=workspace) == attachment_count
+    assert grove_repo.revset_count("children(grove_marker())", cwd=workspace) == root_count
     assert grove_repo.revset_exists("@ & descendants(grove_marker())", cwd=workspace)
     assert not grove_repo.revset_exists("parents(@) & grove_marker()", cwd=workspace)
 
@@ -440,10 +433,10 @@ def test_sprout_accepts_multiple_outside_grove_parents(
         )
         == "merge work"
     )
-    attachment = assert_work_above_attachment(
+    assert_marker_parent(
         grove_repo, "@", cwd=workspace, parent_revset=a_change
     )
-    assert grove_repo.revset_exists(f"parents({attachment}) & {b_change}", cwd=workspace)
+    assert grove_repo.revset_exists(f"parents(@) & {b_change}", cwd=workspace)
 
 
 def test_sprout_refuses_mixed_grove_and_non_grove_parents(
@@ -463,30 +456,6 @@ def test_sprout_refuses_mixed_grove_and_non_grove_parents(
 
     assert result.returncode != 0
     assert "mix grove and non-grove commits" in result.stderr
-    assert grove_repo.op_id(cwd=workspace) == op_before
-
-
-def test_sprout_does_not_integrate_attachment_when_new_fails(
-    grove_repo: GroveRepo,
-) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    attachment_count = grove_repo.revset_count("grove_attachments()", cwd=workspace)
-    at_before = grove_repo.change_ids("@", cwd=workspace)
-    op_before = grove_repo.op_id(cwd=workspace)
-
-    result = grove_repo.grove(
-        "sprout",
-        "trunk()",
-        "--",
-        "--definitely-not-a-jj-new-option",
-        cwd=workspace,
-        check=False,
-    )
-
-    assert result.returncode != 0
-    assert "--definitely-not-a-jj-new-option" in result.stderr
-    assert grove_repo.change_ids("@", cwd=workspace) == at_before
-    assert grove_repo.revset_count("grove_attachments()", cwd=workspace) == attachment_count
     assert grove_repo.op_id(cwd=workspace) == op_before
 
 
@@ -552,7 +521,7 @@ def test_list_marks_current_here_and_stale_groves(grove_repo: GroveRepo) -> None
     assert "[stale]" in stale
 
 
-def test_graft_head_publishes_bookmark_and_removes_marker_descendants(
+def test_graft_push_publishes_prefix_and_removes_marker_descendants(
     grove_repo: GroveRepo,
 ) -> None:
     workspace = grove_repo.create_grove("alpha")
@@ -561,11 +530,12 @@ def test_graft_head_publishes_bookmark_and_removes_marker_descendants(
     grove_repo.create_commit(workspace, "b.txt", "B\n", "B")
     b_change = grove_repo.change_ids("@", cwd=workspace)[0]
 
-    result = grove_repo.grove("graft", "@", cwd=workspace)
+    result = grove_repo.grove("graft", "--push", "@", cwd=workspace)
     names = result.stdout.splitlines()
 
     assert len(names) == 1
     assert re.fullmatch(r"kamal/alpha/\d{4}-\d{2}-\d{2}-.+", names[0])
+    assert f"refs/heads/{names[0]}" in grove_repo.remote_heads()
     assert grove_repo.revset_exists(
         f"{grove_repo.bookmark_revset(names[0])} & {b_change}", cwd=workspace
     )
@@ -578,151 +548,82 @@ def test_graft_head_publishes_bookmark_and_removes_marker_descendants(
     )
 
 
-def test_graft_prefix_keeps_later_work_in_grove(grove_repo: GroveRepo) -> None:
+def test_graft_preserves_private_branches_and_stack_parentage(
+    grove_repo: GroveRepo,
+) -> None:
     workspace = grove_repo.create_grove("alpha")
     grove_repo.create_commit(workspace, "a.txt", "A\n", "A")
-    a_change = grove_repo.change_ids("@", cwd=workspace)[0]
-    grove_repo.jj("new", cwd=workspace)
+    a = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.jj("new", a, "grove_marker()", cwd=workspace)
     grove_repo.create_commit(workspace, "b.txt", "B\n", "B")
-    b_change = grove_repo.change_ids("@", cwd=workspace)[0]
+    b = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.jj("new", b, cwd=workspace)
+    grove_repo.create_commit(workspace, "later.txt", "later\n", "private continuation")
+    later = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.jj("new", cwd=workspace)
+    grove_repo.create_commit(workspace, "tip.txt", "tip\n", "private tip")
+    tip = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.jj("new", a, cwd=workspace)
+    grove_repo.create_commit(workspace, "private.txt", "private\n", "private branch")
+    private = grove_repo.change_ids("@", cwd=workspace)[0]
+    git_dir = grove_repo.jj_stdout("git", "root")
+    before = {
+        change: grove_repo.run(
+            "git", "--git-dir", git_dir, "rev-parse",
+            f"{grove_repo.commit_ids(change, cwd=workspace)[0]}^{{tree}}"
+        ).stdout
+        for change in (a, b, private, later, tip)
+    }
 
-    result = grove_repo.grove("graft", a_change, cwd=workspace)
+    result = grove_repo.grove("graft", b, cwd=workspace)
+
     names = result.stdout.splitlines()
-
     assert len(names) == 1
-    assert grove_repo.revset_exists(
-        f"{grove_repo.bookmark_revset(names[0])} & {a_change}", cwd=workspace
-    )
-    assert grove_repo.revset_exists(f"{a_change} & descendants(trunk())", cwd=workspace)
+    assert grove_repo.change_ids(grove_repo.bookmark_revset(names[0]), cwd=workspace) == [b]
     assert not grove_repo.revset_exists(
-        f"{a_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
+        f"({a} | {b}) & descendants(grove_marker())", cwd=workspace
     )
-    assert grove_repo.revset_exists(
-        f"{b_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-    assert_work_above_attachment(
-        grove_repo, b_change, cwd=workspace, parent_revset=a_change
-    )
+    assert set(grove_repo.change_ids(f"parents({b})", cwd=workspace)) == {a}
+    assert_marker_parent(grove_repo, private, cwd=workspace, parent_revset=a)
+    assert_marker_parent(grove_repo, later, cwd=workspace, parent_revset=b)
+    assert grove_repo.change_ids(f"parents({tip})", cwd=workspace) == [later]
+    assert grove_repo.change_ids("@", cwd=workspace) == [private]
+    for change, tree in before.items():
+        assert grove_repo.run(
+            "git", "--git-dir", git_dir, "rev-parse",
+            f"{grove_repo.commit_ids(change, cwd=workspace)[0]}^{{tree}}"
+        ).stdout == tree
 
 
-def test_graft_prefix_keeps_later_stack_in_grove(grove_repo: GroveRepo) -> None:
+def test_graft_merge_preserves_real_parents_and_private_merge_survivor(
+    grove_repo: GroveRepo,
+) -> None:
     workspace = grove_repo.create_grove("alpha")
     grove_repo.create_commit(workspace, "a.txt", "A\n", "A")
-    a_change = grove_repo.change_ids("@", cwd=workspace)[0]
-    grove_repo.jj("new", cwd=workspace)
+    a = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.grove("sprout", cwd=workspace)
     grove_repo.create_commit(workspace, "b.txt", "B\n", "B")
-    b_change = grove_repo.change_ids("@", cwd=workspace)[0]
-    grove_repo.jj("new", cwd=workspace)
-    grove_repo.create_commit(workspace, "c.txt", "C\n", "C")
-    c_change = grove_repo.change_ids("@", cwd=workspace)[0]
+    b = grove_repo.change_ids("@", cwd=workspace)[0]
+    grove_repo.jj("new", a, b, cwd=workspace)
+    grove_repo.create_commit(workspace, "merge.txt", "merge\n", "merge")
+    merge = grove_repo.change_ids("@", cwd=workspace)[0]
 
-    result = grove_repo.grove("graft", a_change, cwd=workspace)
-    names = result.stdout.splitlines()
+    grove_repo.grove("graft", a, cwd=workspace)
 
-    assert len(names) == 1
-    assert grove_repo.revset_exists(
-        f"{grove_repo.bookmark_revset(names[0])} & {a_change}", cwd=workspace
-    )
+    assert not grove_repo.revset_exists(f"{a} & descendants(grove_marker())", cwd=workspace)
+    assert grove_repo.revset_exists(f"{b} & descendants(grove_marker())", cwd=workspace)
+    assert set(grove_repo.change_ids(f"parents({merge})", cwd=workspace)) == {a, b}
+    assert grove_repo.revset_exists(f"{merge} & descendants(grove_marker())", cwd=workspace)
+
+    grove_repo.grove("graft", merge, cwd=workspace)
+
     assert not grove_repo.revset_exists(
-        f"{a_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
+        f"({a} | {b} | {merge}) & descendants(grove_marker())", cwd=workspace
     )
-    assert grove_repo.revset_exists(
-        f"{b_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-    assert grove_repo.revset_exists(
-        f"{c_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-    assert grove_repo.revset_exists(f"parents({c_change}) & {b_change}", cwd=workspace)
-    assert_work_above_attachment(
-        grove_repo, b_change, cwd=workspace, parent_revset=a_change
-    )
-
-
-def test_graft_push_creates_remote_bookmark(grove_repo: GroveRepo) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    grove_repo.create_commit(workspace, "work.txt", "work\n", "work")
-    work_change = grove_repo.change_ids("@", cwd=workspace)[0]
-
-    result = grove_repo.grove("graft", "--push", "@", cwd=workspace)
-    names = result.stdout.splitlines()
-
-    assert len(names) == 1
-    assert f"refs/heads/{names[0]}" in grove_repo.remote_heads()
-    assert grove_repo.revset_exists(
-        f"{grove_repo.bookmark_revset(names[0])} & {work_change}", cwd=workspace
-    )
-    assert not grove_repo.revset_exists(
-        f"{work_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-
-
-def test_sync_no_fetch_rebases_attachments_onto_current_trunk(
-    grove_repo: GroveRepo,
-) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    grove_repo.create_commit(workspace, "work.txt", "work\n", "work")
-    work_change = grove_repo.change_ids("@", cwd=workspace)[0]
-
-    grove_repo.create_commit(grove_repo.repo, "upstream.txt", "upstream\n", "upstream")
-    grove_repo.jj("bookmark", "move", "main", "--to", "@")
-    grove_repo.jj("git", "push", "--remote", "origin", "-b", "main")
-
-    grove_repo.grove("sync", "--no-fetch", cwd=workspace)
-
-    assert grove_repo.revset_exists(
-        f"{work_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-    assert_work_above_attachment(grove_repo, work_change, cwd=workspace)
-
-
-def test_sync_dry_run_prints_attachment_plan_without_mutating(
-    grove_repo: GroveRepo,
-) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    grove_repo.create_commit(workspace, "work.txt", "work\n", "work")
-    work_change = grove_repo.change_ids("@", cwd=workspace)[0]
-    op_before = grove_repo.op_id(cwd=workspace)
-
-    result = grove_repo.grove("sync", "-n", "--no-fetch", cwd=workspace)
-
-    assert "jj rebase -s" in result.stderr
-    assert "--simplify-parents" in result.stderr
-    assert "sync attachment" in result.stderr
-    assert grove_repo.op_id(cwd=workspace) == op_before
-    assert grove_repo.revset_exists(
-        f"{work_change} & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
-    assert_work_above_attachment(grove_repo, work_change, cwd=workspace)
-
-
-def test_sync_prunes_merged_grove_bookmarks_but_keeps_marker(
-    grove_repo: GroveRepo,
-) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    grove_repo.jj(
-        "bookmark", "create", "kamal/alpha/merged", "-r", "trunk()", cwd=workspace
-    )
-
-    grove_repo.grove("sync", "--no-fetch", cwd=workspace)
-
-    assert not grove_repo.revset_exists("present(kamal/alpha/merged)", cwd=workspace)
-    assert grove_repo.revset_exists("present(kamal/alpha/__marker__)", cwd=workspace)
-
-
-def test_sync_refuses_grove_bookmark_on_marker_descendant(grove_repo: GroveRepo) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    grove_repo.create_commit(workspace, "work.txt", "work\n", "work")
-    grove_repo.jj("bookmark", "create", "kamal/alpha/live", "-r", "@", cwd=workspace)
-    op_before = grove_repo.op_id(cwd=workspace)
-
-    result = grove_repo.grove("sync", "--no-fetch", cwd=workspace, check=False)
-
-    assert result.returncode != 0
-    assert "still descend from the grove marker" in result.stderr
-    assert grove_repo.op_id(cwd=workspace) == op_before
-    assert grove_repo.revset_exists(
-        "kamal/alpha/live & descendants(kamal/alpha/__marker__)", cwd=workspace
-    )
+    assert set(grove_repo.change_ids(f"parents({merge})", cwd=workspace)) == {a, b}
+    assert (workspace / "a.txt").read_text() == "A\n"
+    assert (workspace / "b.txt").read_text() == "B\n"
+    assert (workspace / "merge.txt").read_text() == "merge\n"
 
 
 def test_restack_refuses_grove_bookmark_on_marker_descendant(
@@ -796,21 +697,6 @@ def test_push_flushes_deleted_remote_bookmarks(grove_repo: GroveRepo) -> None:
     assert remote_ref not in grove_repo.remote_heads()
 
 
-def test_sync_prune_then_push_deletes_remote_bookmark(grove_repo: GroveRepo) -> None:
-    workspace = grove_repo.create_grove("alpha")
-    bookmark = "kamal/alpha/merged"
-    remote_ref = f"refs/heads/{bookmark}"
-    grove_repo.jj("bookmark", "create", bookmark, "-r", "trunk()", cwd=workspace)
-    grove_repo.grove("push", cwd=workspace)
-    assert remote_ref in grove_repo.remote_heads()
-
-    grove_repo.grove("sync", "--no-fetch", cwd=workspace)
-    grove_repo.grove("push", cwd=workspace)
-
-    assert not grove_repo.revset_exists(f"present({bookmark})", cwd=workspace)
-    assert remote_ref not in grove_repo.remote_heads()
-
-
 def test_rm_force_deletes_bound_workspace_and_marker_bookmark(
     grove_repo: GroveRepo,
 ) -> None:
@@ -841,7 +727,9 @@ def test_rm_refuses_non_empty_grove_work_without_force(grove_repo: GroveRepo) ->
 def test_graft_refuses_non_empty_marker(grove_repo: GroveRepo) -> None:
     workspace = grove_repo.create_grove("alpha")
     (workspace / "marker.txt").write_text("marker\n")
-    grove_repo.jj("squash", "--into", "kamal/alpha/__marker__", "-u", cwd=workspace)
+    grove_repo.jj(
+        "squash", "--ignore-immutable", "--into", "kamal/alpha/__marker__", "-u", cwd=workspace
+    )
     op_before = grove_repo.op_id(cwd=workspace)
 
     result = grove_repo.grove("graft", "@", cwd=workspace, check=False)
@@ -865,9 +753,7 @@ def test_use_binds_unbound_workspace_to_grove(grove_repo: GroveRepo) -> None:
         grove_repo.config_value('revset-aliases."grove_bookmarks()"')
         == 'grove_bookmarks("kamal/alpha/*")'
     )
-    assert grove_repo.revset_exists("@ & descendants(kamal/alpha/__marker__)")
-    assert not grove_repo.revset_exists("@ & kamal/alpha/__marker__")
-    assert_work_above_attachment(grove_repo, "@")
+    assert_marker_parent(grove_repo, "@")
 
 
 def test_use_moves_existing_unbound_stack_into_grove(grove_repo: GroveRepo) -> None:
@@ -881,9 +767,7 @@ def test_use_moves_existing_unbound_stack_into_grove(grove_repo: GroveRepo) -> N
 
     grove_repo.grove("use", "alpha")
 
-    assert grove_repo.revset_exists(f"{a_change} & descendants(kamal/alpha/__marker__)")
-    assert grove_repo.revset_exists(f"{b_change} & descendants(kamal/alpha/__marker__)")
-    assert_work_above_attachment(grove_repo, a_change)
+    assert_marker_parent(grove_repo, a_change)
     assert grove_repo.revset_exists(f"parents({b_change}) & {a_change}")
     assert (
         grove_repo.config_value('revset-aliases."grove_marker()"')
@@ -914,8 +798,7 @@ def test_use_moves_already_bound_off_grove_workspace_into_grove(
 
     grove_repo.grove("use", "alpha")
 
-    assert grove_repo.revset_exists("@ & descendants(kamal/alpha/__marker__)")
-    assert_work_above_attachment(grove_repo, "@")
+    assert_marker_parent(grove_repo, "@")
 
 
 def test_bookmark_advance_keeps_marker_and_grove_work_in_place(
