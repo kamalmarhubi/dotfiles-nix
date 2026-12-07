@@ -72,6 +72,9 @@ fixup = ["util", "exec", "--", "jj-fixup"]
 #   'grove_marker()' = '''bookmarks(glob:concat(grove_prefix(), <slug>, "/__marker__"))'''
 #   'grove_bookmarks()' = '''grove_bookmarks(concat(grove_prefix(), <slug>, "/*"))'''
 'grove_marker()' = '''none()'''
+# Rebase destinations preserving grove membership: `jj rebase -o 'dest()'`.
+'dest()' = 'dest(trunk())'
+'dest(r)' = 'heads(r | present(grove_marker()))'
 'grove_bookmarks()' = '''none()'''
 'grove_bookmarks(pat)' = '''bookmarks(glob:pat) ~ grove_markers()'''
 # `grove(r)`: live mutable stacks descending from marker `r`, plus
