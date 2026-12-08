@@ -13,7 +13,7 @@
 
     packages = with pkgs; [
       inputs.neovim.packages.${system}.default
-      nodejs
+      nodejs_26
       tree-sitter
     ];
   };

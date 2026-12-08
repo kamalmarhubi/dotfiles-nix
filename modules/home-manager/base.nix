@@ -25,6 +25,7 @@
       ln -s ${moreutils}/bin/vipe $out/bin/
     '')
     mtr
+    nodejs_26
     nushell
     pipx
     poetry
