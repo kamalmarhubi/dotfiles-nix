@@ -29,6 +29,8 @@
     claude-code
   ];
 
+  xdg.dataFile."skills".source = config.lib.file.mkOutOfStoreSymlink "${config.home.profileDirectory}/share/skills";
+
   xdg.configFile."amp/settings.json".source = config.lib.file.mkOutOfStoreSymlink "${dotfilesNixDir}/files/amp/settings.json";
   xdg.configFile."herdr/config.toml".source = config.lib.file.mkOutOfStoreSymlink "${dotfilesNixDir}/files/herdr/config.toml";
 }
