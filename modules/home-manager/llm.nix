@@ -1,6 +1,7 @@
 {
   config,
   dotfilesNixDir,
+  lib,
   pkgs,
   ...
 }: {
@@ -23,11 +24,12 @@
       opencode
       pi
       tuicr
-    ]);
+    ])
+    ++ lib.optional (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") pkgs.mine.pi-mac;
 
-  unfree.allowedPackages = with pkgs.llm-agents; [
-    claude-code
-  ];
+  unfree.allowedPackages =
+    [pkgs.llm-agents.claude-code]
+    ++ lib.optional (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") pkgs.mine.pi-mac;
 
   xdg.dataFile."skills".source = config.lib.file.mkOutOfStoreSymlink "${config.home.profileDirectory}/share/skills";
 
