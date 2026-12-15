@@ -163,6 +163,81 @@ extra_args=(--opaque 'two words')
         self.assertIn("Usage:", result.stdout)
         self.assertEqual(result.stderr, "")
 
+    def test_diff_compares_activated_to_repo_without_replacing_result(self):
+        bin_dir = self.directory / "bin"
+        bin_dir.mkdir()
+        before = self.directory / "activated"
+        after = self.directory / "candidate"
+        before.write_text("old package")
+        after.write_text("new package")
+        (self.directory / "result").symlink_to(before)
+        state = self.directory / "state"
+        current = state / "home-manager/gcroots/current-home"
+        current.parent.mkdir(parents=True)
+        legacy = self.directory / "nix-state/gcroots/per-user/tester/current-home"
+        legacy.parent.mkdir(parents=True)
+        # A profile can point at a different generation; use the activated GC root.
+        profile = state / "nix/profiles/home-manager"
+        profile.parent.mkdir(parents=True)
+        profile.symlink_to(after)
+        backend = bin_dir / "backend"
+        backend.write_text(f"#!{sys.executable}\n" + """
+import json, os, pathlib, sys
+pathlib.Path(os.environ['BUILD_LOG']).write_text(json.dumps({
+    'args': sys.argv[1:], 'cwd': os.getcwd()}))
+if int(os.environ['BUILD_STATUS']):
+    sys.exit(int(os.environ['BUILD_STATUS']))
+pathlib.Path('result').symlink_to(os.environ['CANDIDATE'])
+""")
+        nix = bin_dir / "nix"
+        nix.write_text(f"#!{sys.executable}\n" + """
+import os, pathlib, sys
+assert sys.argv[1:3] == ['store', 'diff-closures'], sys.argv
+print(pathlib.Path(sys.argv[3]).read_text() + ' -> ' + pathlib.Path(sys.argv[4]).read_text())
+sys.exit(int(os.environ['DIFF_STATUS']))
+""")
+        backend.chmod(0o755)
+        nix.chmod(0o755)
+        log = self.directory / "build.json"
+        script = f"""
+manager=home-manager
+manager_cmd={shlex.quote(str(backend))}
+flake={shlex.quote(str(self.directory) + '#host')}
+extra_args=(--show-trace)
+local_input_args=(--override-input dotfiles 'git+file:///checkout with spaces')
+source {shlex.quote(str(IMPLEMENTATION))}
+"""
+        for mode, build_status, diff_status in (("current", 0, 0), ("legacy", 0, 0),
+                                                ("current", 17, 0), ("current", 0, 23),
+                                                ("missing", 0, 0)):
+            with self.subTest(mode=mode, build_status=build_status, diff_status=diff_status):
+                for link in (current, legacy):
+                    link.unlink(missing_ok=True)
+                if mode != "missing":
+                    (current if mode == "current" else legacy).symlink_to(before)
+                log.unlink(missing_ok=True)
+                env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                           XDG_STATE_HOME=str(state), NIX_STATE_DIR=str(self.directory / "nix-state"),
+                           USER="tester", CANDIDATE=str(after), BUILD_LOG=str(log),
+                           BUILD_STATUS=str(build_status), DIFF_STATUS=str(diff_status))
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", script,
+                                         "config", "diff", "--offline"], cwd=self.directory,
+                                        env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1 if mode == "missing" else build_status or diff_status,
+                                 result.stderr)
+                self.assertEqual((self.directory / "result").resolve(), before.resolve())
+                self.assertEqual(before.read_text(), "old package")
+                if mode == "missing":
+                    self.assertIn("no activated home-manager configuration", result.stderr)
+                    self.assertFalse(log.exists())
+                    continue
+                build = json.loads(log.read_text())
+                self.assertEqual(build["args"], ["build", "--flake", str(self.directory) + "#host",
+                                                "--override-input", "dotfiles", "git+file:///checkout with spaces",
+                                                "--show-trace", "--no-write-lock-file", "--offline"])
+                self.assertFalse(Path(build["cwd"]).exists(), "temporary build directory was not removed")
+                self.assertEqual(result.stdout, "" if build_status else "old package -> new package\n")
+
 
 if __name__ == "__main__":
     unittest.main()

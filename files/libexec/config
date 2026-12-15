@@ -6,6 +6,9 @@
 usage() {
   echo 'Usage: config {build|switch} [options...]'
   echo "Build or activate the current $manager configuration."
+  printf '\nUsage: config diff [options...]\n'
+  echo 'Build the repo configuration and show package closure changes from the activated one.'
+  echo 'Forward build options to the backend; do not activate or replace the result link.'
   printf '\nUsage: config backend [arguments...]\n'
   echo 'Invoke the pinned backend directly; forward all arguments unchanged.'
 }
@@ -15,7 +18,7 @@ case "${1-}" in
     shift
     exec "$manager_cmd" "$@"
     ;;
-  build|switch)
+  build|switch|diff)
     action="$1"
     shift
     ;;
@@ -50,6 +53,29 @@ if declare -p lock_checker &>/dev/null && [[ ${#lock_checker[@]} -gt 0 ]]; then
   fi
 fi
 
+if [[ "$action" == diff ]]; then
+  case "$manager" in
+    nix-darwin)
+      active=/run/current-system
+      ;;
+    home-manager)
+      active="${XDG_STATE_HOME:-$HOME/.local/state}/home-manager/gcroots/current-home"
+      if [[ ! -e "$active" ]]; then
+        active="${NIX_STATE_DIR:-/nix/var/nix}/gcroots/per-user/$USER/current-home"
+      fi
+      ;;
+  esac
+  if [[ ! -e "$active" ]]; then
+    printf 'config: no activated %s configuration found at %s\n' "$manager" "$active" >&2
+    exit 1
+  fi
+  # Snapshot the baseline before building, in case another process activates.
+  active=$(readlink -f -- "$active")
+  diff_dir=$(mktemp -d)
+  trap 'rm -rf -- "$diff_dir"' EXIT
+  cd -- "$diff_dir" || exit
+fi
+
 if [[ "$action" == build ]]; then
   original_dir=$PWD
   cd -- "${flake%%#*}" || exit
@@ -57,12 +83,19 @@ fi
 
 cmd=(
   "$manager_cmd"
-  "$action"
+  "${action/diff/build}"
   --flake "$flake"
   "${local_input_args[@]}"
   "${extra_args[@]}"
   --no-write-lock-file
 )
+if [[ "$action" == diff ]]; then
+  "${cmd[@]}" "$@"
+  printf '\nPackage closure changes (activated → repo):\n' >&2
+  nix store diff-closures "$active" "$diff_dir/result"
+  exit 0
+fi
+
 if [[ "$action" == build ]]; then
   # GNU stat inspects the link itself unless explicitly told to dereference it.
   result_before=$(stat --format='%i:%y' -- result 2>/dev/null || true)
