@@ -12,7 +12,7 @@
 
   config = {
     mine.packages.jj-hunk = ./jj-hunk;
-    mine.packages.pi-mac = ./pi-mac;
+    mine.packages.pi-roam = ./pi-roam;
     nixpkgs.overlays = [
       (final: prev: {
         mine = lib.mapAttrs (_: path: final.callPackage path {}) config.mine.packages;

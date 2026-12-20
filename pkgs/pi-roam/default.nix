@@ -5,14 +5,14 @@
   undmg,
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
-  pname = "pi-mac";
-  version = "202612151547";
+  pname = "pi-roam";
+  version = "202612180409";
 
   src = fetchurl {
     # TODO: Automate version and hash updates from the nightly appcast:
     # https://dl.earendil.com/pi-mac-dev/nightly/appcast.xml
-    url = "https://dl.earendil.com/pi-mac-dev/nightly/files/Pi-${finalAttrs.version}.dmg";
-    hash = "sha256-Un3WfouQDzNvgnEic/k/iPPbIlU0AT4tfOJteYHgX4k=";
+    url = "https://dl.earendil.com/pi-mac-dev/nightly/files/Pi-Roam-${finalAttrs.version}.dmg";
+    hash = "sha256-Z8mVO1w/Hk8SGvPH5ivQAEX/qRR2LnA1cOuw1cUzJvE=";
   };
 
   nativeBuildInputs = [undmg];
@@ -24,12 +24,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/Applications"
-    cp -R Pi.app "$out/Applications/"
+    cp -R "Pi Roam.app" "$out/Applications/"
     runHook postInstall
   '';
 
   meta = {
-    description = "Pi Mac nightly";
+    description = "Pi Roam Mac nightly";
     license = lib.licenses.unfree;
     platforms = ["aarch64-darwin"];
     sourceProvenance = [lib.sourceTypes.binaryNativeCode];
