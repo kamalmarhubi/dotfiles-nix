@@ -2,12 +2,14 @@
 """Clone with jj under the repos_root configured in clone.toml.
 
 GitHub forks share their upstream project's destination, resolved through gh.
-The supplied clone URL is preserved. A GitHub lookup failure aborts the clone.
+Fresh fork clones keep the supplied URL as origin and add the network root as
+upstream. Existing checkouts are unchanged. A GitHub lookup failure aborts.
 """
 
 import argparse
 from contextlib import nullcontext
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +23,8 @@ from urllib.parse import SplitResult, urlsplit
 class Repository:
     remote: str
     relative_path: Path
+    upstream: str | None = None
+    intermediate_parent: str | None = None
 
 
 def normalize_github_url(url: SplitResult) -> SplitResult:
@@ -61,6 +65,8 @@ def repository(source: str) -> Repository:
         raise ValueError("invalid repository host")
     if any(part in ("", ".", "..") for part in parts):
         raise ValueError("repository path must not contain empty, '.' or '..' components")
+    upstream = None
+    intermediate_parent = None
     if host == "github.com":
         if len(parts) != 2:
             raise ValueError("expected a GitHub URL containing an owner and repository")
@@ -68,15 +74,20 @@ def repository(source: str) -> Repository:
             remote += ".git"
         # origin can be a contribution fork. Place all members of its fork
         # network under the upstream project without changing the clone URL.
-        slug = subprocess.run(
-            ["gh", "api", f"repos/{'/'.join(parts)}", "--jq",
-             ".source.full_name // .full_name"],
+        info = json.loads(subprocess.run(
+            ["gh", "api", f"repos/{'/'.join(parts)}"],
             check=True, capture_output=True, text=True,
-        ).stdout.strip()
+        ).stdout)
+        slug = (info.get("source") or info)["full_name"]
         parts = slug.split("/")
         if len(parts) != 2 or any(part in ("", ".", "..") for part in parts):
             raise ValueError("GitHub returned an invalid repository name")
-    return Repository(remote, Path(host, *parts))
+        if info.get("fork"):
+            upstream = f"https://github.com/{slug}.git"
+            parent = (info.get("parent") or {}).get("full_name")
+            if parent and parent != slug:
+                intermediate_parent = parent
+    return Repository(remote, Path(host, *parts), upstream, intermediate_parent)
 
 
 def matches_repository(destination: Path, relative_path: Path) -> bool:
@@ -109,13 +120,20 @@ def main() -> int:
             raise ValueError("clone.toml: repos_root must be an absolute path")
         repos = Path(repos_root)
         match repository(args.repository):
-            case Repository(remote, relative_path):
+            case Repository(remote, relative_path, upstream, intermediate_parent):
                 destination = repos / relative_path
     except subprocess.CalledProcessError as error:
         parser.exit(error.returncode, f"clone: GitHub lookup failed: {error.stderr}")
     except (OSError, ValueError) as error:
         parser.error(str(error))
     try:
+        if intermediate_parent:
+            print(
+                f"clone: immediate fork parent is {intermediate_parent}; "
+                f"using network root {relative_path.as_posix()} for placement "
+                "and upstream on fresh clones",
+                file=sys.stderr,
+            )
         if destination.exists(follow_symlinks=False):
             if not matches_repository(destination, relative_path):
                 raise FileExistsError(f"destination already exists: {destination}")
@@ -128,6 +146,11 @@ def main() -> int:
                     ["jj", "git", "clone", remote, str(checkout)],
                     check=True,
                 )
+                if upstream:
+                    subprocess.run(
+                        ["git", "-C", str(checkout), "remote", "add", "upstream", upstream],
+                        check=True,
+                    )
                 if destination.exists(follow_symlinks=False):
                     raise FileExistsError(f"destination already exists: {destination}")
                 destination.parent.mkdir(parents=True, exist_ok=True)

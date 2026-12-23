@@ -28,7 +28,7 @@ mapping = json.loads(os.environ["GITHUB_PROJECTS"])
 if slug not in mapping:
     print("repository lookup unavailable", file=sys.stderr)
     sys.exit(4)
-print(mapping[slug])
+print(json.dumps(mapping[slug]))
 ''',
             "jj": '''import subprocess, sys
 assert sys.argv[1:3] == ["git", "clone"]
@@ -45,10 +45,23 @@ subprocess.run(["git", "-C", destination, "remote", "add", "origin", remote], ch
             "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
             "XDG_CONFIG_HOME": str(config),
             "GITHUB_PROJECTS": json.dumps({
-                "contributor/project": "upstream/project",
-                "intermediate/project": "upstream/project",
-                "upstream/project": "upstream/project",
-                "other/project": "other/project",
+                "contributor/project": {
+                    "full_name": "contributor/project", "fork": True,
+                    "parent": {"full_name": "upstream/project"},
+                    "source": {"full_name": "upstream/project"},
+                },
+                "intermediate/project": {
+                    "full_name": "intermediate/project", "fork": True,
+                    "parent": {"full_name": "upstream/project"},
+                    "source": {"full_name": "upstream/project"},
+                },
+                "nested/project": {
+                    "full_name": "nested/project", "fork": True,
+                    "parent": {"full_name": "intermediate/project"},
+                    "source": {"full_name": "upstream/project"},
+                },
+                "upstream/project": {"full_name": "upstream/project", "fork": False},
+                "other/project": {"full_name": "other/project", "fork": False},
             }),
         }
         self.env.pop("CLONE_RESULT_FD", None)
@@ -70,6 +83,13 @@ subprocess.run(["git", "-C", destination, "remote", "add", "origin", remote], ch
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f"Cloned to {destination}")
         self.assertEqual(self.origin(destination), "https://github.com/contributor/project.git")
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(destination), "remote", "get-url", "upstream"], text=True,
+        ).strip(), "https://github.com/upstream/project.git")
+        self.assertNotIn("immediate fork parent", result.stderr)
+        # A user's existing remote configuration must survive later clone calls.
+        subprocess.run(["git", "-C", str(destination), "remote", "set-url", "upstream",
+                        "https://github.com/custom/project.git"], check=True)
         for remote in ("git@github.com:upstream/project.git",
                        "ssh://git@github.com/intermediate/project.git"):
             with self.subTest(remote=remote):
@@ -77,7 +97,33 @@ subprocess.run(["git", "-C", destination, "remote", "add", "origin", remote], ch
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), f"Already cloned at {destination}")
                 self.assertEqual(self.origin(destination), "https://github.com/contributor/project.git")
+                self.assertEqual(subprocess.check_output(
+                    ["git", "-C", str(destination), "remote", "get-url", "upstream"], text=True,
+                ).strip(), "https://github.com/custom/project.git")
         self.assertFalse((self.repos / "github.com/contributor").exists())
+
+    def test_nested_fork_uses_root_and_reports_immediate_parent_on_stderr(self):
+        result = self.clone("git@github.com:nested/project.git")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        destination = self.repos / "github.com/upstream/project"
+        self.assertEqual(result.stdout.strip(), f"Cloned to {destination}")
+        self.assertEqual(self.origin(destination), "git@github.com:nested/project.git")
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(destination), "remote", "get-url", "upstream"], text=True,
+        ).strip(), "https://github.com/upstream/project.git")
+        self.assertIn("immediate fork parent is intermediate/project", result.stderr)
+        self.assertIn("network root github.com/upstream/project", result.stderr)
+
+    def test_upstream_first_checkout_stays_origin_only_when_reused_from_fork(self):
+        destination = self.repos / "github.com/upstream/project"
+        for remote in ("https://github.com/upstream/project",
+                       "https://github.com/contributor/project"):
+            result = self.clone(remote)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.origin(destination), "https://github.com/upstream/project.git")
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(destination), "remote"], text=True,
+            ).strip(), "origin")
 
     def test_collision_with_unrelated_checkout_is_rejected(self):
         self.assertEqual(self.clone("https://github.com/upstream/project").returncode, 0)
