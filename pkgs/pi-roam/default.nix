@@ -4,15 +4,15 @@
   fetchurl,
   undmg,
 }:
-stdenvNoCC.mkDerivation (finalAttrs: {
+stdenvNoCC.mkDerivation {
   pname = "pi-roam";
-  version = "202612180409";
+  version = "1.10.0";
 
   src = fetchurl {
-    # TODO: Automate version and hash updates from the nightly appcast:
-    # https://dl.earendil.com/pi-mac-dev/nightly/appcast.xml
-    url = "https://dl.earendil.com/pi-mac-dev/nightly/files/Pi-Roam-${finalAttrs.version}.dmg";
-    hash = "sha256-Z8mVO1w/Hk8SGvPH5ivQAEX/qRR2LnA1cOuw1cUzJvE=";
+    # TODO: Automate version, build URL, and hash updates from the stable appcast:
+    # https://dl.earendil.com/pi-roam-mac/stable/appcast.xml
+    url = "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612211633.dmg";
+    hash = "sha256-CjGYgeAxNHQANMXBHCnsHPdT3+MhGTal+jBEogMcK9w=";
   };
 
   nativeBuildInputs = [undmg];
@@ -29,9 +29,9 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
 
   meta = {
-    description = "Pi Roam Mac nightly";
+    description = "Pi Roam for macOS";
     license = lib.licenses.unfree;
     platforms = ["aarch64-darwin"];
     sourceProvenance = [lib.sourceTypes.binaryNativeCode];
   };
-})
+}
