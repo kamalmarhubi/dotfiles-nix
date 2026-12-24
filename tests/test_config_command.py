@@ -2,10 +2,12 @@ import copy
 import json
 import os
 from pathlib import Path
+import pty
 import shlex
 import subprocess
 import sys
 import tempfile
+import tty
 import unittest
 
 
@@ -185,6 +187,8 @@ extra_args=(--opaque 'two words')
 import json, os, pathlib, sys
 pathlib.Path(os.environ['BUILD_LOG']).write_text(json.dumps({
     'args': sys.argv[1:], 'cwd': os.getcwd()}))
+print('backend stdout', flush=True)
+print('backend warning', file=sys.stderr)
 if int(os.environ['BUILD_STATUS']):
     sys.exit(int(os.environ['BUILD_STATUS']))
 pathlib.Path('result').symlink_to(os.environ['CANDIDATE'])
@@ -205,12 +209,14 @@ manager_cmd={shlex.quote(str(backend))}
 flake={shlex.quote(str(self.directory) + '#host')}
 extra_args=(--show-trace)
 local_input_args=(--override-input dotfiles 'git+file:///checkout with spaces')
+lock_checker=(bash -c 'echo "checker warning" >&2; exit 1')
 source {shlex.quote(str(IMPLEMENTATION))}
 """
-        for mode, build_status, diff_status in (("current", 0, 0), ("legacy", 0, 0),
-                                                ("current", 17, 0), ("current", 0, 23),
-                                                ("missing", 0, 0)):
-            with self.subTest(mode=mode, build_status=build_status, diff_status=diff_status):
+        for mode, build_status, diff_status, terminal in (("current", 0, 0, False), ("legacy", 0, 0, False),
+                                                         ("current", 17, 0, False), ("current", 0, 23, False),
+                                                         ("missing", 0, 0, False),
+                                                         ("current", 0, 0, True), ("current", 17, 0, True)):
+            with self.subTest(mode=mode, build_status=build_status, diff_status=diff_status, terminal=terminal):
                 for link in (current, legacy):
                     link.unlink(missing_ok=True)
                 if mode != "missing":
@@ -220,9 +226,19 @@ source {shlex.quote(str(IMPLEMENTATION))}
                            XDG_STATE_HOME=str(state), NIX_STATE_DIR=str(self.directory / "nix-state"),
                            USER="tester", CANDIDATE=str(after), BUILD_LOG=str(log),
                            BUILD_STATUS=str(build_status), DIFF_STATUS=str(diff_status))
-                result = subprocess.run(["bash", "-euo", "pipefail", "-c", script,
-                                         "config", "diff", "--offline"], cwd=self.directory,
-                                        env=env, capture_output=True, text=True, timeout=10)
+                command = ["bash", "-euo", "pipefail", "-c", script, "config", "diff", "--offline"]
+                if terminal:
+                    master, slave = pty.openpty()
+                    with os.fdopen(master, "rb", buffering=0) as output, os.fdopen(slave, "wb") as error:
+                        tty.setraw(slave)
+                        env["TERM"] = "xterm"
+                        result = subprocess.run(command, cwd=self.directory, env=env,
+                                                stdout=subprocess.PIPE, stderr=error, text=True, timeout=10)
+                        os.set_blocking(master, False)
+                        result.stderr = output.read().decode()
+                else:
+                    result = subprocess.run(command, cwd=self.directory, env=env,
+                                            capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 1 if mode == "missing" else build_status or diff_status,
                                  result.stderr)
                 self.assertEqual((self.directory / "result").resolve(), before.resolve())
@@ -237,6 +253,19 @@ source {shlex.quote(str(IMPLEMENTATION))}
                                                 "--show-trace", "--no-write-lock-file", "--offline"])
                 self.assertFalse(Path(build["cwd"]).exists(), "temporary build directory was not removed")
                 self.assertEqual(result.stdout, "" if build_status else "old package -> new package\n")
+                self.assertIn("Building configuration for comparison", result.stderr)
+                self.assertEqual("\r\033[K" in result.stderr, terminal and not build_status)
+                if not terminal or build_status:
+                    self.assertIn("Building configuration for comparison…\n", result.stderr)
+                    self.assertNotIn("\033", result.stderr)
+                self.assertIn("checker warning\n", result.stderr)
+                self.assertIn("lockfile comparison unavailable", result.stderr)
+                if build_status:
+                    self.assertEqual(result.stderr[result.stderr.index("backend stdout"):],
+                                     "backend stdout\nbackend warning\n")
+                else:
+                    self.assertNotIn("backend stdout", result.stderr)
+                    self.assertNotIn("backend warning", result.stderr)
 
 
 if __name__ == "__main__":

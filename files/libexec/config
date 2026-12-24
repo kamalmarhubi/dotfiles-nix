@@ -90,7 +90,26 @@ cmd=(
   --no-write-lock-file
 )
 if [[ "$action" == diff ]]; then
-  "${cmd[@]}" "$@"
+  transient_notice=false
+  if [[ -t 2 && ${TERM:-dumb} != dumb ]]; then
+    transient_notice=true
+  fi
+  printf 'Building configuration for comparison…' >&2
+  if ! "$transient_notice"; then
+    printf '\n' >&2
+  fi
+  if "${cmd[@]}" "$@" >"$diff_dir/build.log" 2>&1; then
+    if "$transient_notice"; then
+      printf '\r\033[K' >&2
+    fi
+  else
+    status=$?
+    if "$transient_notice"; then
+      printf '\n' >&2
+    fi
+    cat -- "$diff_dir/build.log" >&2
+    exit "$status"
+  fi
   printf '\nPackage closure changes (activated → repo):\n' >&2
   nix store diff-closures "$active" "$diff_dir/result"
   exit 0
