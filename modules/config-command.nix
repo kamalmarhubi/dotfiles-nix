@@ -38,7 +38,7 @@
   in
     pkgs.writeShellApplication {
       name = "config";
-      runtimeInputs = [pkgs.coreutils];
+      runtimeInputs = [pkgs.coreutils pkgs.python3];
       extraShellCheckFlags = ["--external-sources"];
       text = ''
         manager=${lib.escapeShellArg manager}

@@ -131,8 +131,9 @@ if [[ "$action" == diff ]]; then
     cat -- "$diff_dir/build.log" >&2
     exit "$status"
   fi
-  printf '\nPackage closure changes (activated → repo):\n' >&2
-  nix store diff-closures "$active" "$diff_dir/result"
+  # Lix 2.95+ supplies structured closure differences.
+  nix store diff-closures --json "$active" "$diff_dir/result" >"$diff_dir/diff.json"
+  python3 "${BASH_SOURCE[0]%/*}/config-diff.py" <"$diff_dir/diff.json"
   exit 0
 fi
 

@@ -14,6 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "files/libexec/config-check-locks.py"
 IMPLEMENTATION = ROOT / "files/libexec/config"
+FORMATTER = ROOT / "files/libexec/config-diff.py"
 
 
 def graph():
@@ -223,9 +224,11 @@ pathlib.Path('result').symlink_to(os.environ['CANDIDATE'])
 """)
         nix = bin_dir / "nix"
         nix.write_text(f"#!{sys.executable}\n" + """
-import os, pathlib, sys
-assert sys.argv[1:3] == ['store', 'diff-closures'], sys.argv
-print(pathlib.Path(sys.argv[3]).read_text() + ' -> ' + pathlib.Path(sys.argv[4]).read_text())
+import json, os, pathlib, sys
+assert sys.argv[1:4] == ['store', 'diff-closures', '--json'], sys.argv
+print(json.dumps({'schema': 'lix-closure-diff-v1', 'packages': {'example': {
+    'versionsBefore': [pathlib.Path(sys.argv[4]).read_text()],
+    'versionsAfter': [pathlib.Path(sys.argv[5]).read_text()], 'sizeDelta': 0}}}))
 sys.exit(int(os.environ['DIFF_STATUS']))
 """)
         backend.chmod(0o755)
@@ -280,7 +283,11 @@ source {shlex.quote(str(IMPLEMENTATION))}
                                                 "--override-input", "dotfiles", "git+file:///checkout with spaces",
                                                 "--show-trace", "--no-write-lock-file", "--offline"])
                 self.assertFalse(Path(build["cwd"]).exists(), "temporary build directory was not removed")
-                self.assertEqual(result.stdout, "" if build_status else "old package -> new package\n")
+                if build_status or diff_status:
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertTrue(result.stdout.endswith("\nexample\n  − old package\n  + new package\n"),
+                                    result.stdout)
                 self.assertIn("Building configuration for comparison", result.stderr)
                 self.assertEqual("\r\033[K" in result.stderr, terminal and not build_status)
                 if not terminal or build_status:
@@ -294,6 +301,37 @@ source {shlex.quote(str(IMPLEMENTATION))}
                 else:
                     self.assertNotIn("backend stdout", result.stderr)
                     self.assertNotIn("backend warning", result.stderr)
+
+    def test_diff_format_orders_changes_and_scales_signed_sizes(self):
+        packages = {
+            "pi-roam": {"versionsBefore": ["202612180409-fish", "202612180409"],
+                        "versionsAfter": ["1.10.0-fish", "1.10.0"], "sizeDelta": 11787840},
+            "removed": {"versionsBefore": ["2.0"], "versionsAfter": [], "sizeDelta": -8192},
+            "added": {"versionsBefore": [], "versionsAfter": ["3.1"], "sizeDelta": 1610612736},
+            "tiny": {"versionsBefore": ["1"], "versionsAfter": ["2"], "sizeDelta": 8191},
+            "unversioned": {"versionsBefore": [""], "versionsAfter": ["1"], "sizeDelta": 0},
+        }
+        result = subprocess.run([sys.executable, str(FORMATTER)],
+                                input=json.dumps({"schema": "lix-closure-diff-v1", "packages": packages}),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout,
+                         "− active configuration\n+ repository build\n"
+                         "\nadded (+1.5 GiB)\n  + 3.1\n"
+                         "\npi-roam (+11.2 MiB)\n"
+                         "  − 202612180409\n  − 202612180409-fish\n  + 1.10.0\n  + 1.10.0-fish\n"
+                         "\nremoved (−8 KiB)\n  − 2.0\n"
+                         "\ntiny\n  − 1\n  + 2\n"
+                         "\nunversioned\n  − ε\n  + 1\n")
+
+    def test_diff_format_does_not_claim_configurations_are_identical(self):
+        result = subprocess.run([sys.executable, str(FORMATTER)],
+                                input=json.dumps({"schema": "lix-closure-diff-v1", "packages": {}}),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout,
+                         "− active configuration\n+ repository build\n"
+                         "No package version changes reported.\n")
 
 
 if __name__ == "__main__":
