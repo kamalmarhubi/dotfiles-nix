@@ -81,10 +81,31 @@ if [[ "$action" == build ]]; then
   cd -- "${flake%%#*}" || exit
 fi
 
+logging_args=()
+if [[ "$action" != diff && -z ${NIX_CONFIG+x} ]]; then
+  logging_args=(--log-format bar)
+  # In Lix, an explicit format also overrides -L, regardless of argument order.
+  previous_arg=
+  for arg in "${extra_args[@]}" "$@"; do
+    case "$arg" in
+      -L|-vL|--print-build-logs|--log-format|--log-format=*)
+        logging_args=()
+        break
+        ;;
+    esac
+    if [[ "$previous_arg" == --option && "$arg" == log-format ]]; then
+      logging_args=()
+      break
+    fi
+    previous_arg=$arg
+  done
+fi
+
 cmd=(
   "$manager_cmd"
   "${action/diff/build}"
   --flake "$flake"
+  "${logging_args[@]}"
   "${local_input_args[@]}"
   "${extra_args[@]}"
   --no-write-lock-file

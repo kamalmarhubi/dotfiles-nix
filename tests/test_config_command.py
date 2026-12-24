@@ -122,26 +122,32 @@ class ConfigCommandTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertIn("comparison unavailable", result.stderr)
 
-    def run_wrapper(self, action, *, structured=True, backend_status=0):
+    def run_wrapper(self, action, *, structured=True, backend_status=0,
+                    options=(), configured=(), nix_config=None):
         backend = self.directory / "backend"
         backend.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
-                           "print(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}))\n"
+                           "print(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd(), "
+                           "'nix_config': os.environ.get('NIX_CONFIG')}))\n"
                            f"sys.exit({backend_status})\n")
         backend.chmod(0o755)
         script = f"""
 manager=home-manager
 manager_cmd={shlex.quote(str(backend))}
 flake={shlex.quote(str(self.directory) + '#host')}
-extra_args=(--opaque 'two words')
+extra_args=(--opaque 'two words' {shlex.join(configured)})
 """
         if structured:
             script += "local_input_args=(--override-input dotfiles 'git+file:///checkout')\n"
             # A failing checker must not stop the backend.
             script += "lock_checker=(/usr/bin/false)\n"
         script += f"source {shlex.quote(str(IMPLEMENTATION))}\n"
+        env = dict(os.environ)
+        env.pop("NIX_CONFIG", None)
+        if nix_config is not None:
+            env["NIX_CONFIG"] = nix_config
         return subprocess.run(["bash", "-euo", "pipefail", "-c", script, "config", action,
-                               "--override-input", "dotfiles", "user supplied", "--update-input", "tool"],
-                              capture_output=True, text=True, timeout=10)
+                               "--override-input", "dotfiles", "user supplied", "--update-input", "tool",
+                               *options], env=env, capture_output=True, text=True, timeout=10)
 
     def test_backend_arguments_status_and_build_directory(self):
         for structured, action in ((True, "build"), (True, "switch"), (False, "build"), (True, "backend")):
@@ -152,12 +158,34 @@ extra_args=(--opaque 'two words')
                 forwarded = ["--override-input", "dotfiles", "user supplied", "--update-input", "tool"]
                 expected = forwarded if action == "backend" else [action, "--flake", str(self.directory) + "#host"]
                 if action != "backend":
+                    expected += ["--log-format", "bar"]
                     if structured:
                         expected += ["--override-input", "dotfiles", "git+file:///checkout"]
                     expected += ["--opaque", "two words", "--no-write-lock-file"] + forwarded
                 self.assertEqual(output["args"], expected)
                 self.assertEqual(output["cwd"], str(self.directory.resolve()) if action == "build" else os.getcwd())
                 self.assertEqual("comparison unavailable" in result.stderr, structured and action != "backend")
+
+    def test_build_and_switch_preserve_logging_choices(self):
+        choices = (("-L",), ("-vL",), ("--print-build-logs",),
+                   ("--log-format", "raw"), ("--option", "log-format", "multiline"))
+        cases = [("build", "options", choice) for choice in choices]
+        cases.append(("switch", "configured", ("-L",)))
+        for action, source, choice in cases:
+            with self.subTest(action=action, choice=choice, source=source):
+                result = self.run_wrapper(action, **{source: choice})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = json.loads(result.stdout)["args"]
+                self.assertNotIn("bar", args)
+                start = args.index(choice[0])
+                self.assertEqual(args[start:start + len(choice)], list(choice))
+        for config in ("", "warn-dirty = false"):
+            with self.subTest(nix_config=config):
+                result = self.run_wrapper("build", nix_config=config)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads(result.stdout)
+                self.assertNotIn("--log-format", output["args"])
+                self.assertEqual(output["nix_config"], config)
 
     def test_help_skips_checker(self):
         result = self.run_wrapper("-h")
