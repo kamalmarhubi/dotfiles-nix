@@ -7,8 +7,8 @@ usage() {
   echo 'Usage: config {build|switch} [options...]'
   echo "Build or activate the current $manager configuration."
   printf '\nUsage: config diff [options...]\n'
-  echo 'Build the repo configuration and show package closure changes from the activated one.'
-  echo 'Forward build options to the backend; do not activate or replace the result link.'
+  echo 'Build the repository configuration and compare package versions and managed-file definitions with the active configuration.'
+  echo 'Pass build options to the backend; do not activate or replace the result link.'
   printf '\nUsage: config backend [arguments...]\n'
   echo 'Invoke the pinned backend directly; forward all arguments unchanged.'
 }
@@ -133,7 +133,11 @@ if [[ "$action" == diff ]]; then
   fi
   # Lix 2.95+ supplies structured closure differences.
   nix store diff-closures --json "$active" "$diff_dir/result" >"$diff_dir/diff.json"
-  python3 "${BASH_SOURCE[0]%/*}/config-diff.py" <"$diff_dir/diff.json"
+  file_args=()
+  if [[ "$manager" == nix-darwin ]]; then
+    file_args=(--darwin "$active" "$diff_dir/result")
+  fi
+  python3 "${BASH_SOURCE[0]%/*}/config-diff.py" "${file_args[@]}" <"$diff_dir/diff.json"
   exit 0
 fi
 

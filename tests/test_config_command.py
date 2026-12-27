@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "files/libexec/config-check-locks.py"
 IMPLEMENTATION = ROOT / "files/libexec/config"
 FORMATTER = ROOT / "files/libexec/config-diff.py"
+sys.path.insert(0, str(FORMATTER.parent))
+from config_diff_files import compare_etc
 
 
 def graph():
@@ -332,6 +334,74 @@ source {shlex.quote(str(IMPLEMENTATION))}
         self.assertEqual(result.stdout,
                          "− active configuration\n+ repository build\n"
                          "No package version changes reported.\n")
+
+
+class ManagedFilesTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.store = self.root / "store"
+        self.store.mkdir()
+        self.before = self.root / "before"
+        self.after = self.root / "after"
+        for system in (self.before, self.after):
+            (system / "etc").mkdir(parents=True)
+
+    def source(self, name, contents, executable=False):
+        path = self.store / name
+        path.write_bytes(contents)
+        path.chmod(0o755 if executable else 0o644)
+        return path
+
+    def link(self, system, target, source):
+        path = system / "etc" / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(source)
+
+    def test_etc_reports_payload_changes_not_store_hash_churn(self):
+        for target, old, new in (
+            ("equal", self.source("equal-old", b"same"), self.source("equal-new", b"same")),
+            ("content", self.source("content-old", b"old\x00"), self.source("content-new", b"new\x00")),
+            ("mode", self.source("mode-old", b"same"), self.source("mode-new", b"same", True)),
+        ):
+            self.link(self.before, target, old)
+            self.link(self.after, target, new)
+        self.link(self.before, "deleted", self.source("deleted", b"old"))
+        self.link(self.after, "nested/added", self.source("added", b"new"))
+        self.assertEqual(compare_etc(self.before, self.after, self.store), ([
+            ("M", "/etc/content", ["content"]), ("D", "/etc/deleted", []),
+            ("M", "/etc/mode", ["executable bit"]), ("A", "/etc/nested/added", []),
+        ], []))
+
+    def test_etc_preserves_payload_links_and_never_follows_live_targets(self):
+        for side, system in (("old", self.before), ("new", self.after)):
+            wrapper = self.store / ("wrapper-" + side)
+            wrapper.symlink_to(self.root / "missing-checkout")
+            self.link(system, "same-live", wrapper)
+            directory = self.store / ("dir-" + side)
+            directory.mkdir()
+            (directory / "relative").symlink_to("../missing")
+            (directory / "config").write_text(side)
+            self.link(system, "directory", directory)
+            actual = self.source("actual-" + side, b"identical")
+            intentional = self.store / ("intentional-" + side)
+            intentional.symlink_to(actual)
+            self.link(system, "retargeted", intentional)
+            prefix = self.store / ("prefix-" + side)
+            prefix.symlink_to(self.root / "missing-prefix")
+            self.link(system, "prefix", prefix / "config")
+        self.assertEqual(compare_etc(self.before, self.after, self.store), ([
+            ("M", "/etc/directory", ["directory contents"]),
+            ("M", "/etc/retargeted", ["link target"]),
+        ], []))
+
+    def test_etc_missing_payload_is_unavailable_not_unchanged(self):
+        self.link(self.before, "missing", self.store / "missing")
+        self.link(self.after, "missing", self.store / "missing")
+        changes, unavailable = compare_etc(self.before, self.after, self.store)
+        self.assertEqual(changes, [])
+        self.assertEqual([target for target, _ in unavailable], ["/etc/missing"])
 
 
 if __name__ == "__main__":

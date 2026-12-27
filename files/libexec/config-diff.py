@@ -1,7 +1,11 @@
 """Render Lix closure differences as a human-readable change report."""
 
+import argparse
 import json
+from pathlib import Path
 import sys
+
+from config_diff_files import compare_etc, print_file_changes
 
 
 def signed_size(size):
@@ -14,8 +18,14 @@ def signed_size(size):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--darwin", nargs=2, type=Path, metavar=("ACTIVE", "BUILT"))
+    args = parser.parse_args()
     packages = json.load(sys.stdin)["packages"]
+    changes, unavailable = compare_etc(*args.darwin) if args.darwin else ([], [])
     print("− active configuration\n+ repository build")
+    if packages and args.darwin:
+        print("\nPackage changes (store-size deltas)")
     # Lix reports changed version sets, not complete before/after inventories.
     for name, change in sorted(packages.items()):
         before = change["versionsBefore"]
@@ -28,8 +38,10 @@ def main():
         for marker, versions in (("−", before), ("+", after)):
             for version in sorted(versions):
                 print(f"  {marker} {version or 'ε'}")
-    if not packages:
-        print("No package version changes reported.")
+    print_file_changes("Managed /etc files", changes, unavailable)
+    if not packages and not changes and not unavailable:
+        print("No package version or managed-file changes reported." if args.darwin else
+              "No package version changes reported.")
 
 
 if __name__ == "__main__":
