@@ -1,6 +1,7 @@
 """Compare managed payloads without traversing live symlink targets."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -89,17 +90,83 @@ def compare_etc(before, after, store=Path("/nix/store")):
         return [], [("/etc", error.strerror if isinstance(error, OSError) else str(error))]
 
 
+def home_entries(generation):
+    with (generation / "putter.json").open() as source:
+        manifest = json.load(source)
+    if manifest.get("version") != "1" or not isinstance(manifest.get("files"), list):
+        raise ValueError("unsupported Home Manager manifest")
+    root = (generation / "home-files").resolve(strict=True)
+    entries, unavailable = {}, {}
+    for entry in manifest["files"]:
+        target = entry["target"]
+        path = Path(entry["source"])
+        if not Path(target).is_absolute() or ".." in Path(target).parts:
+            raise ValueError("invalid Home Manager destination")
+        if target in entries or target in unavailable:
+            raise ValueError("duplicate Home Manager destination")
+        action = entry.get("action")
+        if action is not None:
+            reason = ("recursive Home Manager declarations are not supported" if
+                      action.get("type") == "recursive_symlink" else "unsupported Home Manager action")
+            unavailable[target] = reason
+            continue
+        if not path.is_relative_to(root) or ".." in path.parts:
+            raise ValueError("Home Manager source is outside home-files")
+        prefix = root
+        for part in path.relative_to(root).parts[:-1]:
+            prefix /= part
+            if prefix.is_symlink():
+                unavailable[target] = "source crosses a symlinked directory"
+                break
+        else:
+            entries[target] = path
+    return entries, unavailable
+
+
+def compare_home(before, after, store=Path("/nix/store")):
+    try:
+        old, old_unavailable = home_entries(before)
+        new, new_unavailable = home_entries(after)
+        unavailable = old_unavailable | new_unavailable
+        # A recursive declaration on either side also makes descendant placement
+        # changes ambiguous. Do not turn them into misleading additions/removals.
+        for entries in (old, new):
+            for target in list(entries):
+                if any(Path(target).is_relative_to(parent) for parent in unavailable):
+                    del entries[target]
+        changes, errors = compare_entries(old, new, store)
+        return changes, sorted(unavailable.items()) + errors
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        reason = error.strerror if isinstance(error, OSError) else str(error)
+        return [], [("Home Manager", "manifest unavailable or unsupported: " + reason)]
+
+
+def darwin_home(system, username):
+    with (system / "config-home-generations.json").open() as source:
+        metadata = json.load(source)
+    if metadata.get("version") != 1:
+        raise ValueError("unsupported Home Manager generation metadata")
+    user = metadata["users"][username]
+    if user["username"] != username:
+        raise ValueError("Home Manager username does not match")
+    return Path(user["generation"]), Path(user["homeDirectory"])
+
+
 def display_path(path):
     # Keep terminal controls in filenames from becoming output instructions.
     return "".join(char if char.isprintable() else repr(char)[1:-1] for char in path)
 
 
-def print_file_changes(title, changes, unavailable):
+def print_file_changes(title, changes, unavailable, home=None):
     if not changes and not unavailable:
         return
     print(f"\n{title}")
     for status, target, reasons in changes:
+        if home and Path(target).is_relative_to(home):
+            target = "~/" + Path(target).relative_to(home).as_posix()
         suffix = f"  [{', '.join(reasons)}]" if reasons else ""
         print(f"  {status} {display_path(target)}{suffix}")
     for target, reason in unavailable:
+        if home and Path(target).is_relative_to(home):
+            target = "~/" + Path(target).relative_to(home).as_posix()
         print(f"  ? {display_path(target)}  [comparison unavailable: {display_path(reason)}]")

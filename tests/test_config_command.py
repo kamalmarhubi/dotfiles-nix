@@ -16,7 +16,7 @@ CHECKER = ROOT / "files/libexec/config-check-locks.py"
 IMPLEMENTATION = ROOT / "files/libexec/config"
 FORMATTER = ROOT / "files/libexec/config-diff.py"
 sys.path.insert(0, str(FORMATTER.parent))
-from config_diff_files import compare_etc
+from config_diff_files import compare_etc, compare_home
 
 
 def graph():
@@ -201,8 +201,14 @@ extra_args=(--opaque 'two words' {shlex.join(configured)})
         bin_dir.mkdir()
         before = self.directory / "activated"
         after = self.directory / "candidate"
-        before.write_text("old package")
-        after.write_text("new package")
+        for generation, label in ((before, "old package"), (after, "new package")):
+            (generation / "home-files").mkdir(parents=True)
+            (generation / "package").write_text(label)
+            source = generation / "home-files/config"
+            source.write_text(label)
+            (generation / "putter.json").write_text(json.dumps({"version": "1", "files": [
+                {"source": str(source.resolve()), "target": str(self.directory / "home/.config/example")},
+            ]}))
         (self.directory / "result").symlink_to(before)
         state = self.directory / "state"
         current = state / "home-manager/gcroots/current-home"
@@ -229,8 +235,8 @@ pathlib.Path('result').symlink_to(os.environ['CANDIDATE'])
 import json, os, pathlib, sys
 assert sys.argv[1:4] == ['store', 'diff-closures', '--json'], sys.argv
 print(json.dumps({'schema': 'lix-closure-diff-v1', 'packages': {'example': {
-    'versionsBefore': [pathlib.Path(sys.argv[4]).read_text()],
-    'versionsAfter': [pathlib.Path(sys.argv[5]).read_text()], 'sizeDelta': 0}}}))
+    'versionsBefore': [(pathlib.Path(sys.argv[4]) / 'package').read_text()],
+    'versionsAfter': [(pathlib.Path(sys.argv[5]) / 'package').read_text()], 'sizeDelta': 0}}}))
 sys.exit(int(os.environ['DIFF_STATUS']))
 """)
         backend.chmod(0o755)
@@ -275,7 +281,7 @@ source {shlex.quote(str(IMPLEMENTATION))}
                 self.assertEqual(result.returncode, 1 if mode == "missing" else build_status or diff_status,
                                  result.stderr)
                 self.assertEqual((self.directory / "result").resolve(), before.resolve())
-                self.assertEqual(before.read_text(), "old package")
+                self.assertEqual((before / "package").read_text(), "old package")
                 if mode == "missing":
                     self.assertIn("no activated home-manager configuration", result.stderr)
                     self.assertFalse(log.exists())
@@ -288,8 +294,10 @@ source {shlex.quote(str(IMPLEMENTATION))}
                 if build_status or diff_status:
                     self.assertEqual(result.stdout, "")
                 else:
-                    self.assertTrue(result.stdout.endswith("\nexample\n  − old package\n  + new package\n"),
-                                    result.stdout)
+                    self.assertIn("\nexample\n  − old package\n  + new package\n", result.stdout)
+                    self.assertIn("M " + str(self.directory / "home/.config/example") + "  [content]",
+                                  result.stdout)
+                    self.assertNotIn("comparison unavailable", result.stdout)
                 self.assertIn("Building configuration for comparison", result.stderr)
                 self.assertEqual("\r\033[K" in result.stderr, terminal and not build_status)
                 if not terminal or build_status:
@@ -391,8 +399,10 @@ class ManagedFilesTest(unittest.TestCase):
             prefix = self.store / ("prefix-" + side)
             prefix.symlink_to(self.root / "missing-prefix")
             self.link(system, "prefix", prefix / "config")
+            self.link(system, "profiles/per-user/tester", directory)
         self.assertEqual(compare_etc(self.before, self.after, self.store), ([
             ("M", "/etc/directory", ["directory contents"]),
+            ("M", "/etc/profiles/per-user/tester", ["directory contents"]),
             ("M", "/etc/retargeted", ["link target"]),
         ], []))
 
@@ -402,6 +412,77 @@ class ManagedFilesTest(unittest.TestCase):
         changes, unavailable = compare_etc(self.before, self.after, self.store)
         self.assertEqual(changes, [])
         self.assertEqual([target for target, _ in unavailable], ["/etc/missing"])
+
+    def home_manifest(self, generation, entries):
+        (generation / "putter.json").write_text(json.dumps({"version": "1", "files": entries}))
+
+    def test_home_compares_declared_payloads_including_copied_files_and_live_links(self):
+        for side, generation in (("old", self.before), ("new", self.after)):
+            root = generation / "home-files"
+            root.mkdir()
+            entries = []
+            for name in ("equal", "changed", "live", "deleted" if side == "old" else "added"):
+                source = root / name
+                contents = side.encode() if name == "changed" else b"same"
+                if name == "equal" and side == "new":
+                    source.write_bytes(contents)  # HM copies files when adjusting permissions.
+                else:
+                    stored = self.source(name + "-" + side, contents)
+                    if name == "live":
+                        stored.unlink()
+                        stored.symlink_to(self.root / "missing")
+                    source.symlink_to(stored)
+                entries.append({"source": str(source), "target": "/home/test/.config/" + name})
+            self.home_manifest(generation, entries)
+        self.assertEqual(compare_home(self.before, self.after, self.store), ([
+            ("A", "/home/test/.config/added", []),
+            ("M", "/home/test/.config/changed", ["content"]),
+            ("D", "/home/test/.config/deleted", []),
+        ], []))
+
+    def test_home_recursive_transition_and_missing_manifest_are_unavailable(self):
+        for generation in (self.before, self.after):
+            (generation / "home-files").mkdir()
+        old = self.before / "home-files/dir"
+        old.mkdir()
+        (old / "child").write_text("old")
+        self.home_manifest(self.before, [{"source": str(old), "target": "/home/test/dir",
+                                         "action": {"type": "recursive_symlink"}}])
+        new = self.after / "home-files/child"
+        new.write_text("new")
+        self.home_manifest(self.after, [{"source": str(new), "target": "/home/test/dir/child"}])
+        changes, unavailable = compare_home(self.before, self.after, self.store)
+        self.assertEqual(changes, [])
+        self.assertEqual([target for target, _ in unavailable], ["/home/test/dir"])
+        (self.before / "putter.json").unlink()
+        changes, unavailable = compare_home(self.before, self.after, self.store)
+        self.assertEqual(changes, [])
+        self.assertIn("manifest unavailable", unavailable[0][1])
+
+    def test_darwin_renderer_selects_users_candidate_generation(self):
+        candidate_home = self.root / "candidate-home"
+        for generation in (self.before, candidate_home):
+            (generation / "home-files").mkdir(parents=True)
+        self.home_manifest(self.before, [])
+        source = candidate_home / "home-files/new"
+        source.write_text("new")
+        self.home_manifest(candidate_home, [{"source": str(source), "target": "/home/test/.config/new"}])
+        (self.after / "config-home-generations.json").write_text(json.dumps({
+            "version": 1, "users": {"tester": {"username": "tester", "homeDirectory": "/home/test",
+                                                "generation": str(candidate_home)}}}))
+        command = [sys.executable, str(FORMATTER), "--darwin", str(self.before), str(self.after),
+                   "--active-home", str(self.before)]
+        result = subprocess.run(command, input='{"packages": {}}', env=dict(os.environ, USER="tester"),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("A ~/.config/new", result.stdout)
+        self.assertNotIn("comparison unavailable", result.stdout)
+        (self.after / "config-home-generations.json").unlink()
+        result = subprocess.run(command, input='{"packages": {}}', env=dict(os.environ, USER="tester"),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("generation unavailable", result.stdout)
+        self.assertNotIn("No package version or managed-file changes", result.stdout)
 
 
 if __name__ == "__main__":

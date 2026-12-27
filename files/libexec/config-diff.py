@@ -2,10 +2,11 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
-from config_diff_files import compare_etc, print_file_changes
+from config_diff_files import compare_etc, compare_home, darwin_home, print_file_changes
 
 
 def signed_size(size):
@@ -20,11 +21,25 @@ def signed_size(size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--darwin", nargs=2, type=Path, metavar=("ACTIVE", "BUILT"))
+    parser.add_argument("--home", nargs=2, type=Path, metavar=("ACTIVE", "BUILT"))
+    parser.add_argument("--active-home")
     args = parser.parse_args()
     packages = json.load(sys.stdin)["packages"]
     changes, unavailable = compare_etc(*args.darwin) if args.darwin else ([], [])
+    home_changes, home_unavailable = [], []
+    home = Path.home()
+    if args.home:
+        home_changes, home_unavailable = compare_home(*args.home)
+    elif args.darwin:
+        try:
+            candidate, home = darwin_home(args.darwin[1], os.environ["USER"])
+            if not args.active_home:
+                raise ValueError("no activated Home Manager generation found")
+            home_changes, home_unavailable = compare_home(Path(args.active_home), candidate)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            home_unavailable = [("Home Manager", "generation unavailable: " + str(error))]
     print("− active configuration\n+ repository build")
-    if packages and args.darwin:
+    if packages and (args.darwin or args.home):
         print("\nPackage changes (store-size deltas)")
     # Lix reports changed version sets, not complete before/after inventories.
     for name, change in sorted(packages.items()):
@@ -39,8 +54,10 @@ def main():
             for version in sorted(versions):
                 print(f"  {marker} {version or 'ε'}")
     print_file_changes("Managed /etc files", changes, unavailable)
-    if not packages and not changes and not unavailable:
-        print("No package version or managed-file changes reported." if args.darwin else
+    print_file_changes("Managed Home Manager files (D = no longer managed)",
+                       home_changes, home_unavailable, home)
+    if not packages and not changes and not unavailable and not home_changes and not home_unavailable:
+        print("No package version or managed-file changes reported." if args.darwin or args.home else
               "No package version changes reported.")
 
 

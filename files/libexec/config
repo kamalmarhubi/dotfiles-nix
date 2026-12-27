@@ -54,15 +54,16 @@ if declare -p lock_checker &>/dev/null && [[ ${#lock_checker[@]} -gt 0 ]]; then
 fi
 
 if [[ "$action" == diff ]]; then
+  active_home="${XDG_STATE_HOME:-$HOME/.local/state}/home-manager/gcroots/current-home"
+  if [[ ! -e "$active_home" ]]; then
+    active_home="${NIX_STATE_DIR:-/nix/var/nix}/gcroots/per-user/$USER/current-home"
+  fi
   case "$manager" in
     nix-darwin)
       active=/run/current-system
       ;;
     home-manager)
-      active="${XDG_STATE_HOME:-$HOME/.local/state}/home-manager/gcroots/current-home"
-      if [[ ! -e "$active" ]]; then
-        active="${NIX_STATE_DIR:-/nix/var/nix}/gcroots/per-user/$USER/current-home"
-      fi
+      active="$active_home"
       ;;
   esac
   if [[ ! -e "$active" ]]; then
@@ -71,6 +72,11 @@ if [[ "$action" == diff ]]; then
   fi
   # Snapshot the baseline before building, in case another process activates.
   active=$(readlink -f -- "$active")
+  if [[ -e "$active_home" ]]; then
+    active_home=$(readlink -f -- "$active_home")
+  else
+    active_home=
+  fi
   diff_dir=$(mktemp -d)
   trap 'rm -rf -- "$diff_dir"' EXIT
   cd -- "$diff_dir" || exit
@@ -135,7 +141,9 @@ if [[ "$action" == diff ]]; then
   nix store diff-closures --json "$active" "$diff_dir/result" >"$diff_dir/diff.json"
   file_args=()
   if [[ "$manager" == nix-darwin ]]; then
-    file_args=(--darwin "$active" "$diff_dir/result")
+    file_args=(--darwin "$active" "$diff_dir/result" --active-home "$active_home")
+  else
+    file_args=(--home "$active" "$diff_dir/result")
   fi
   python3 "${BASH_SOURCE[0]%/*}/config-diff.py" "${file_args[@]}" <"$diff_dir/diff.json"
   exit 0

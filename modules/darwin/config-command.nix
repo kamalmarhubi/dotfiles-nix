@@ -11,6 +11,14 @@
     manager = "nix-darwin";
     managerCmd = "${config.system.build.darwin-rebuild}/bin/darwin-rebuild";
   };
+  homeGenerations = builtins.toJSON {
+    version = 1;
+    users = lib.mapAttrs (_: home: {
+      username = home.home.username;
+      homeDirectory = home.home.homeDirectory;
+      generation = toString home.home.activationPackage;
+    }) config.home-manager.users;
+  };
 in {
   options.programs.config = configCommand.options;
 
@@ -19,5 +27,8 @@ in {
     environment.systemPackages = [
       (configCommand.package config.programs.config)
     ];
+    system.systemBuilderCommands = ''
+      printf '%s\n' ${lib.escapeShellArg homeGenerations} > "$out/config-home-generations.json"
+    '';
   };
 }
