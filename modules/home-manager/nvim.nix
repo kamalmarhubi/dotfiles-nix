@@ -2,8 +2,6 @@
   config,
   dotfilesNixDir,
   pkgs,
-  inputs,
-  system,
   ...
 }: {
   home = {
@@ -12,7 +10,7 @@
     };
 
     packages = with pkgs; [
-      inputs.neovim.packages.${system}.default
+      unstable.neovim
       nodejs_26
       tree-sitter
     ];

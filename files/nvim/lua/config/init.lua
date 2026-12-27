@@ -17,12 +17,9 @@ vim.opt.formatoptions:append("o")  -- respect comment on o in normal
 --   http://vim.wikia.com/wiki/Easy_edit_of_files_in_the_same_directory#Using_a_command_line_abbreviation
 vim.cmd[[cabbr <expr> %% expand('%:p:h')]]
 
--- Both of these need to happen before lspconfig is set up, which is done by lazy-lsp just below. See
---   https://github.com/folke/neoconf.nvim#-setup
---   https://github.com/folke/neodev.nvim#-setup
-require('neoconf').setup()
-require('neodev').setup()
 require('lazy-lsp').setup {
+  use_vim_lsp_config = true,
+  preferred_servers = { python = { "pyright" } },
   -- Should probably switch to explicitly listing ones I want?
   excluded_servers = {
     "diagnosticls",
@@ -32,15 +29,15 @@ require('lazy-lsp').setup {
     "pylsp",
     "sqls",
   },
-  default_config = {
-    on_attach = function(client, buffnr)
-      local wk = require('which-key')
-      wk.register({["<leader>l"] = { name = "lsp" } }, { buffer = buffnr })
-      vim.keymap.set("n", "<leader>lr", "<cmd>Telescope lsp_references<cr>", { desc = "references", buffer = buffnr })
-      vim.keymap.set("n", "<leader>ld", "<cmd>lua vim.lsp.buf.definition()<cr>", { desc = "definition", buffer = buffnr })
-    end,
-  },
 }
+vim.api.nvim_create_autocmd('LspAttach', {
+  group = vim.api.nvim_create_augroup('lsp_maps', { clear = true }),
+  callback = function(event)
+    require('which-key').register({["<leader>l"] = { name = "lsp" } }, { buffer = event.buf })
+    vim.keymap.set("n", "<leader>lr", "<cmd>Telescope lsp_references<cr>", { desc = "references", buffer = event.buf })
+    vim.keymap.set("n", "<leader>ld", vim.lsp.buf.definition, { desc = "definition", buffer = event.buf })
+  end,
+})
 
 require('leap').add_default_mappings()
 require('Comment').setup()
@@ -49,12 +46,8 @@ require('nvim-surround').setup()
 require('which-key').setup {
   window = { padding = { 1, 2, 1, 8 } }
 }
-require("indent_blankline").setup {
-  char = "▏",
-  -- char = "▎",
-  space_char_blankline = " ",
-  show_current_context = true,
-  -- show_current_context_start = true,
+require("ibl").setup {
+  indent = { char = "▏" },
 }
 require('gitlinker').setup()
 
